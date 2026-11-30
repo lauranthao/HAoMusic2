@@ -27,7 +27,7 @@ enum ReleaseChecker {
         }
     }
 
-    static let releasesPage = URL(string: "https://github.com/lauranthao/HAoMusic/releases/latest")!
+    static let releasesPage = URL(string: "https://github.com/lauranthao/HAoMusic2/releases/latest")!
 
     static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
@@ -41,7 +41,7 @@ enum ReleaseChecker {
     /// bump `build` here in the same commit, or the in-app updater cannot
     /// see a same-version rebuild (build 15 was invisible for exactly this
     /// reason — the check only compared the version string).
-    static let versionInfoURL = URL(string: "https://lauranthao.github.io/HAoMusic/version.json")!
+    static let versionInfoURL = URL(string: "https://lauranthao.github.io/HAoMusic2/version.json")!
 
     struct VersionInfo {
         let version: String
@@ -93,7 +93,7 @@ enum ReleaseChecker {
     }
 
     static func latest() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/lauranthao/HAoMusic/releases/latest")!)
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/lauranthao/HAoMusic2/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
         let (data, response) = try await URLSession.shared.data(for: request)
