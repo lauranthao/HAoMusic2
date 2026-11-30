@@ -71,6 +71,17 @@ final class HomeViewModel: ObservableObject {
     /// 每日推荐 card). QQ calls it 每日 30 首, the others 每日推荐.
     @Published var dailySongs: [Track] = []
 
+    /// 最近播放 for the home shelf. Same rules as
+    /// IOSMainWindow.loadRecents / RecentsView: hidden when signed out
+    /// or on QQ (no recent-plays endpoint); a failed load surfaces the
+    /// retry only when there are no rows on screen.
+    @Published var recentPlays: [RecentPlay] = []
+    @Published var recentsLoading = false
+    @Published var recentsFailed = false
+    /// The last recents failure, for the retry row; nil unless the latest
+    /// load failed with nothing on screen.
+    @Published var recentsErrorMessage: String?
+
     /// Home order: 飙升榜, 热歌榜, 新歌榜 first, the rest in API order.
     static let homeToplistLeadingIDs = [19_723_756, 3_778_678, 3_779_629]
 
@@ -102,12 +113,14 @@ final class HomeViewModel: ObservableObject {
     @Published var regionalArea: RegionalArea = .all
     @Published var regionalSongs: [Track] = []
     @Published var regionalLoading = false
+    @Published var regionalFailed = false
     private var regionalCache: [RegionalArea: [Track]] = [:]
 
     /// 喜欢的歌手推荐: songs similar to the top songs of the user's liked
     /// artists. Cached per liked-artist set; a refresh re-seeds it.
     @Published var likedArtistSongs: [Track] = []
     @Published var likedArtistLoading = false
+    @Published var likedArtistFailed = false
     @Published var refreshNonce = 0
     private var likedArtistKey: String?
     private var previousArtistSeeds: Set<Int> = []
@@ -138,9 +151,11 @@ final class HomeViewModel: ObservableObject {
     func loadRegional(area: RegionalArea) async {
         if let cached = regionalCache[area] {
             regionalSongs = cached
+            regionalFailed = false
             return
         }
         regionalLoading = true
+        regionalFailed = false
         defer { regionalLoading = false }
         let songs: [Track]
         do {
@@ -154,10 +169,17 @@ final class HomeViewModel: ObservableObject {
                 songs = try await MusicAPI.homeTopSongs(areaID: area.rawValue)
             }
         } catch {
+            regionalFailed = true
             return
         }
-        guard !songs.isEmpty else { return }
+        // homeTopSongs always returns songs when it works; an empty answer
+        // is a failed load, not a legitimate empty shelf.
+        guard !songs.isEmpty else {
+            regionalFailed = true
+            return
+        }
         regionalCache[area] = songs
+        regionalFailed = false
         if regionalArea == area { regionalSongs = songs }
     }
 
@@ -171,6 +193,7 @@ final class HomeViewModel: ObservableObject {
         let key = ids.map(String.init).joined(separator: ",")
         guard likedArtistKey != key else { return }
         likedArtistLoading = true
+        likedArtistFailed = false
         defer { likedArtistLoading = false }
         let seeds = Self.pickSeeds(from: ids.shuffled(), avoiding: previousArtistSeeds)
         let groups = await withTaskGroup(of: [Track]?.self) { group in
@@ -184,10 +207,16 @@ final class HomeViewModel: ObservableObject {
             for await songs in group { if let songs { collected.append(songs) } }
             return collected
         }
-        guard !groups.isEmpty else { return }
+        guard !groups.isEmpty else {
+            // Every seed fetch failed; an empty answer here is a failed
+            // load, not a legitimate empty shelf.
+            likedArtistFailed = true
+            return
+        }
         previousArtistSeeds = Set(seeds)
         likedArtistKey = key
         likedArtistSongs = Self.interleaveSongs(groups, excluding: likedIDs, limit: 36)
+        likedArtistFailed = false
     }
 
     func load(loggedIn: Bool, force: Bool = false) async {
@@ -214,6 +243,12 @@ final class HomeViewModel: ObservableObject {
             regionalArea = .all
             likedArtistKey = nil
             likedArtistSongs = []
+            regionalFailed = false
+            likedArtistFailed = false
+            recentPlays = []
+            recentsLoading = false
+            recentsFailed = false
+            recentsErrorMessage = nil
             loadedAt = nil
             state = .idle
         } else if !force, case .loaded = state, let loadedAt, Date().timeIntervalSince(loadedAt) < 1800 {
@@ -303,6 +338,11 @@ final class HomeViewModel: ObservableObject {
         toplistFetchedAt = [:]
         likedArtistKey = nil
         likedArtistSongs = []
+        regionalFailed = false
+        likedArtistFailed = false
+        recentPlays = []
+        recentsFailed = false
+        recentsErrorMessage = nil
         refreshNonce &+= 1
         await load(loggedIn: loggedIn, force: true)
     }
@@ -349,6 +389,42 @@ final class HomeViewModel: ObservableObject {
         await loadToplistTracks(id: id, force: true)
     }
 
+    /// 最近播放 for the home shelf, first 12. Data comes from
+    /// `MusicAPI.recentSongs()`, which already dispatches per platform —
+    /// no request is written here. Signed out or QQ clears the shelf
+    /// instead of showing an empty one (same as IOSMainWindow /
+    /// RecentsView). A failed refresh keeps rows already on screen; the
+    /// error state only shows when there is nothing to show.
+    func loadRecents() async {
+        guard AccountStore.shared.hasAuthCookie else {
+            recentPlays = []
+            recentsFailed = false
+            recentsErrorMessage = nil
+            return
+        }
+        guard MusicProviderContext.shared.current != .qq else {
+            recentPlays = []
+            recentsFailed = false
+            recentsErrorMessage = nil
+            return
+        }
+        guard !recentsLoading else { return }
+        let binding = MusicProviderContext.shared.authenticationKey
+        recentsLoading = true
+        recentsFailed = false
+        recentsErrorMessage = nil
+        defer { recentsLoading = false }
+        do {
+            let plays = try await MusicAPI.recentSongs()
+            guard !Task.isCancelled, binding == MusicProviderContext.shared.authenticationKey else { return }
+            recentPlays = Array(plays.prefix(12))
+        } catch {
+            guard !Task.isCancelled, binding == MusicProviderContext.shared.authenticationKey else { return }
+            recentsFailed = true
+            recentsErrorMessage = error.localizedDescription
+        }
+    }
+
     private func loadRadarPlaylists() async {
         let briefs = await withTaskGroup(of: (Int, MusicAPI.PlaylistBrief.Body?).self) { group in
             for id in Self.radarPlaylistIDs {
@@ -389,6 +465,7 @@ struct HomeView: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @StateObject private var model = HomeViewModel.shared
     @StateObject private var discovery = HomeDiscoveryModel.shared
     @State private var showingLogin = false
@@ -437,6 +514,13 @@ struct HomeView: View {
                 if account.provider != .netease {
                     await discovery.load(loggedIn: account.isLoggedIn)
                 }
+                await model.loadRecents()
+            }
+            // A play or a cut refreshes 最近播放 in place, the same as
+            // RecentsView (LibraryPages.swift): the shelf stays current
+            // while the user is on the page, not only on reopen.
+            .onReceive(player.$currentTrack) { _ in
+                Task { await model.loadRecents() }
             }
             .sheet(isPresented: $showingLogin) {
                 PlatformLoginSheet(provider: account.provider)
@@ -447,10 +531,29 @@ struct HomeView: View {
     private var loadingBody: some View {
         // Same insets as loadedBody (top pageTopPadding, bottom
         // contentInset − 8) so the page does not jump when content lands.
-        // Skeleton mirrors the loaded page: the feature-card row plus one
-        // shelf per loaded section (recommend / radar / toplists /
-        // new albums / artists).
+        // Skeleton mirrors the loaded page: greeting header + featured
+        // card placeholders (same horizontal inset as the real ones —
+        // the VStack's own contentInset padding), the feature-card row
+        // plus one shelf per loaded section (recommend / radar /
+        // toplists / recents / new albums / artists).
         VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+            // Greeting placeholder: avatar circle + two text lines, the
+            // same shape as HomeGreetingHeader.
+            HStack(spacing: Theme.Spacing.control) {
+                SkeletonView(cornerRadius: Theme.Radius.large)
+                    .frame(width: 44, height: 44)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    SkeletonView(cornerRadius: Theme.Radius.badge)
+                        .frame(width: 120, height: 34)
+                    SkeletonView(cornerRadius: Theme.Radius.badge)
+                        .frame(width: 80, height: 16)
+                }
+            }
+            // Featured card placeholder: the same 160pt footprint as
+            // FeaturedCard; the width matches the real card via the shared
+            // insets, so loading swaps into content without a jump.
+            FeaturedCardSkeleton()
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.component) {
                     ForEach(0..<3, id: \.self) { _ in
@@ -459,6 +562,7 @@ struct HomeView: View {
                     }
                 }
             }
+            SkeletonShelf()
             SkeletonShelf()
             SkeletonShelf()
             SkeletonShelf()
@@ -474,12 +578,16 @@ struct HomeView: View {
     private var loadedBody: some View {
         LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             let isNetease = account.provider == .netease
+            greetingHeader
+            featuredSection
+
             // NetEase keeps its own columns (雷达 / 地区热门 / 新碟 / 歌手 /
             // 每日推荐 / 私人漫游 / 心动模式). Other platforms only show
             // what they have; nothing NetEase-only is transplanted.
             if isNetease, account.isLoggedIn {
+                // No top padding of its own: the greeting + featured card
+                // above already separate it by sectionSpacing.
                 featureCards
-                    .padding(.top, Theme.Layout.pageTopPadding)
             }
 
             if isNetease, !model.recommendPlaylists.isEmpty {
@@ -512,6 +620,8 @@ struct HomeView: View {
             if !model.toplists.isEmpty {
                 HomeToplistsSection(model: model)
             }
+
+            recentsSection
 
             if isNetease {
                 if !model.trendingSongs.isEmpty {
@@ -583,6 +693,90 @@ struct HomeView: View {
         .padding(.top, Theme.Layout.pageTopPadding)
         .padding(.bottom, Theme.Layout.contentInset - 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Time-of-day greeting + profile entry. Signed out it shows only
+    /// the greeting with a default avatar, and a tap opens the login
+    /// sheet. Signed in it opens the Settings sheet through the same
+    /// `presentSettingsSheet` environment value the 我的 profile card
+    /// uses — no new navigation, no new Destination.
+    private var greetingHeader: some View {
+        HomeGreetingHeader(
+            greeting: HomeGreeting.text(),
+            displayName: displayName,
+            avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) },
+            onPersonalTap: {
+                if account.isLoggedIn {
+                    presentSettingsSheet()
+                } else {
+                    showingLogin = true
+                }
+            }
+        )
+        .padding(.horizontal, Theme.Layout.contentInset)
+    }
+
+    /// No profile, or an empty nickname, means greeting only.
+    private var displayName: String? {
+        guard let nickname = account.profile?.nickname, !nickname.isEmpty else { return nil }
+        return nickname
+    }
+
+    /// Hero card for the first recommended playlist. NetEase takes the
+    /// first recommended playlist; other platforms take the first list
+    /// of their discovery `.playlists` slot. No list, no card — never
+    /// a placeholder, never invented data.
+    private var featuredSection: some View {
+        Group {
+            if let playlist = featuredPlaylist {
+                FeaturedCard(
+                    coverURL: playlist.coverURL?.resizedImageURL(384),
+                    title: playlist.name,
+                    subtitle: playlist.copywriter,
+                    onPlay: { playPlaylist(playlist.id) },
+                    onOpen: { openDestination(.playlist(playlist.id)) }
+                )
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    private var featuredPlaylist: PlaylistSummary? {
+        if account.provider == .netease {
+            return model.recommendPlaylists.first
+        }
+        if case .playlists(let lists) = discovery.contents[.playlists] {
+            return lists.first
+        }
+        return nil
+    }
+
+    /// 最近播放, on the same rules as IOSMainWindow / RecentsView:
+    /// hidden when signed out or on QQ (no endpoint), an error row with
+    /// retry on failure, and hidden entirely when the load succeeds
+    /// empty. Three songs per column, like 近期热播; the stock compact
+    /// rows carry no extra copy.
+    private var recentsSection: some View {
+        Group {
+            if account.isLoggedIn, account.provider != .qq,
+               model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                    SectionHeader(title: "最近播放") {
+                        openDestination(.recents)
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    if model.recentsLoading && model.recentPlays.isEmpty {
+                        SongRowsSkeleton()
+                    } else if model.recentsFailed && model.recentPlays.isEmpty {
+                        ShelfErrorRow(message: model.recentsErrorMessage ?? String(localized: "网络连接失败")) {
+                            Task { await model.loadRecents() }
+                        }
+                    } else if !model.recentPlays.isEmpty {
+                        songColumnShelf(tracks: model.recentPlays.map(\.song), rowsPerColumn: 3)
+                    }
+                }
+            }
+        }
     }
 
     /// Logged-in daily picks on QQ （每日 30 首） / KuGou / Bodian （每日推荐）.
@@ -760,6 +954,10 @@ struct HomeView: View {
             .shelfEdgeClip()
             if model.regionalLoading && model.regionalSongs.isEmpty {
                 SongRowsSkeleton()
+            } else if model.regionalFailed && model.regionalSongs.isEmpty {
+                ShelfErrorRow(message: String(localized: "网络连接失败")) {
+                    Task { await model.loadRegional(area: model.regionalArea) }
+                }
             } else if !model.regionalSongs.isEmpty {
                 songColumnShelf(tracks: Array(model.regionalSongs.prefix(10)))
             }
@@ -775,6 +973,10 @@ struct HomeView: View {
                 .padding(.horizontal, Theme.Layout.contentInset)
             if model.likedArtistLoading && model.likedArtistSongs.isEmpty {
                 SongRowsSkeleton()
+            } else if model.likedArtistFailed && model.likedArtistSongs.isEmpty {
+                ShelfErrorRow(message: String(localized: "网络连接失败")) {
+                    Task { await model.loadLikedArtistSongs(artists: account.likedArtists, excluding: account.likedTrackIDs) }
+                }
             } else if !model.likedArtistSongs.isEmpty {
                 songColumnShelf(tracks: Array(model.likedArtistSongs.prefix(10)))
             }
@@ -1125,7 +1327,9 @@ private struct HomeToplistPreview: View, Equatable {
                     Text("榜单歌曲加载失败")
                         .font(Theme.Typography.secondary)
                         .foregroundStyle(.secondary)
-                    Button("重试", action: onRetry).frame(minHeight: 44)
+                    Button("重试", action: onRetry)
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
                 }
                 .frame(maxWidth: .infinity, minHeight: contentMinHeight)
             } else if tracks != nil {

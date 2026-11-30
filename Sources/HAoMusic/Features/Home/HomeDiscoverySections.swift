@@ -32,15 +32,7 @@ struct HomeDiscoverySections: View {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                 SectionHeader(title: LocalizedStringKey(slot.title))
                     .padding(.horizontal, Theme.Layout.contentInset)
-                HStack(spacing: Theme.Spacing.small) {
-                    Text("加载失败")
-                        .font(Theme.Typography.secondary)
-                        .foregroundStyle(.secondary)
-                    Button("重试") { Task { await model.load(loggedIn: isLoggedIn, force: true) } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, Theme.Layout.contentInset)
+                ShelfErrorRow(message: String(localized: "网络连接失败")) { Task { await model.load(loggedIn: isLoggedIn, force: true) } }
             }
         } else if model.loadingSlots.contains(slot) {
             switch slot {
@@ -53,6 +45,26 @@ struct HomeDiscoverySections: View {
             default:
                 SkeletonShelf()
                     .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        } else {
+            // The slot exists on this platform but came back empty — and it
+            // is neither loading nor failed. Slots the platform left out
+            // never reach here: ForEach only iterates
+            // provider.homeDiscoverySlots.
+            if slot.showsSongRows {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                    SectionHeader(title: LocalizedStringKey(slot.title))
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    ShelfEmptyRow(title: "暂无歌曲")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                    SectionHeader(title: LocalizedStringKey(slot.title))
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    EmptyStateView(icon: slot == .radios ? "radio" : "music.note.list",
+                                   title: LocalizedStringKey(slot == .radios ? "暂无电台" : "暂无歌单"))
+                        .padding(.vertical, Theme.Layout.emptyStateInset)
+                }
             }
         }
     }

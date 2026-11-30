@@ -14,6 +14,13 @@ struct QishuiHomeView: View {
     @State private var selectedMode: String?
     @State private var showingLogin = false
 
+    /// Listening-mode tile size. (Local constants — no Theme token exists
+    /// for tile size, same as HomeToplistsSection.maxChartCardWidth.)
+    private static let tileWidth: CGFloat = 104
+    private static let tileHeight: CGFloat = 76
+    /// SF Symbol size for the tile icon; no Theme icon-size token exists.
+    private static let tileIconSize: CGFloat = 22
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
@@ -53,15 +60,7 @@ struct QishuiHomeView: View {
                                 message: "登录后使用",
                                 onLogin: { showingLogin = true })
             } else if scenesFailed {
-                HStack(spacing: Theme.Spacing.small) {
-                    Text("加载失败")
-                        .font(Theme.Typography.secondary)
-                        .foregroundStyle(.secondary)
-                    Button("重试") { Task { await loadScenes() } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, Theme.Layout.contentInset)
+                ShelfErrorRow(message: String(localized: "网络连接失败")) { Task { await loadScenes() } }
             } else {
                 sceneGrid
             }
@@ -79,14 +78,14 @@ struct QishuiHomeView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                             Image(systemName: icon(for: scene.mode))
-                                .font(.system(size: 22, weight: .medium))
+                                .font(.system(size: Self.tileIconSize, weight: .medium))
                                 .foregroundStyle(selectedMode == scene.mode ? Theme.accent : .primary)
                             Text(scene.title)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(Theme.Typography.caption.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
-                        .frame(width: 104, height: 76, alignment: .leading)
+                        .frame(width: Self.tileWidth, height: Self.tileHeight, alignment: .leading)
                         .padding(Theme.Spacing.control)
                         .background(RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous)
                             .fill(.quaternary.opacity(selectedMode == scene.mode ? 0.9 : 0.5)))

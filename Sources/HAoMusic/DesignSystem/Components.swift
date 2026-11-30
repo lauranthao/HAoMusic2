@@ -463,3 +463,134 @@ final class MarqueeTextView: PlatformView {
         #endif
     }
 }
+
+// MARK: - Shelf states
+
+/// Inline load-failure row for a shelf section: quiet "加载失败" label +
+/// the failure detail + a small bordered retry button.
+///
+/// The same shape the home slots used inline (HomeDiscoverySections,
+/// QishuiHomeView, ExploreView): the label and the detail share
+/// `Typography.secondary`, the button is `.bordered` + `.controlSize(.small)`
+/// with a 44pt minimum hit area, and the row is inset to
+/// `Layout.contentInset` on both sides so the label sits on the section
+/// title line and the button on the column edge. Callers do not add
+/// their own horizontal padding.
+struct ShelfErrorRow: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.small) {
+            Text("加载失败")
+                .font(Theme.Typography.secondary)
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(Theme.Typography.secondary)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer()
+            Button("重试", action: retry)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(minHeight: 44)
+        }
+        .padding(.horizontal, Theme.Layout.contentInset)
+    }
+}
+
+/// Compact empty state for a shelf section: one centred secondary line.
+/// Completes the loading / error / empty trio for cover shelves and song
+/// columns (loading is SkeletonShelf / SongRowsSkeleton, error is
+/// ShelfErrorRow). Playlist shelves that want the full centred state use
+/// EmptyStateView instead.
+struct ShelfEmptyRow: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        Text(title)
+            .font(Theme.Typography.secondary)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Theme.Layout.contentInset)
+            .padding(.vertical, Theme.Spacing.section)
+    }
+}
+
+// MARK: - Home greeting
+
+/// Time-of-day greeting + profile entry for the home page header.
+///
+/// Left: the greeting in `Typography.pageTitle` (single line) with the
+/// signed-in name / platform line under it in secondary; signed out
+/// there is no second line and no login slogan. Right: a 44pt circular
+/// avatar — the account photo when there is a URL, otherwise the
+/// `person.crop.circle.fill` glyph in tertiary — the whole circle is the
+/// tap target. Horizontal insets come from the caller, like SectionHeader.
+struct HomeGreetingHeader: View {
+    let greeting: String
+    let displayName: String?
+    let avatarURL: URL?
+    let onPersonalTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.component) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                Text(greeting)
+                    .font(Theme.Typography.pageTitle)
+                    .lineLimit(1)
+                if let displayName, !displayName.isEmpty {
+                    Text(displayName)
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Button(action: onPersonalTap) {
+                avatar
+            }
+            .buttonStyle(.plain)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+            .accessibilityLabel("个人")
+        }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let avatarURL {
+            CachedAsyncImage(url: avatarURL) {
+                fallbackAvatar
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        } else {
+            fallbackAvatar
+        }
+    }
+
+    private var fallbackAvatar: some View {
+        Image(systemName: "person.crop.circle.fill")
+            .font(.system(size: 44))
+            .foregroundStyle(.tertiary)
+            .frame(width: 44, height: 44)
+            .clipShape(Circle())
+    }
+}
+
+/// Time-of-day greeting text only — never carries a name.
+enum HomeGreeting {
+    static func text(for date: Date = Date()) -> String {
+        switch Calendar.current.component(.hour, from: date) {
+        case 5..<12:
+            return "早上好"
+        case 12..<18:
+            return "下午好"
+        default:
+            return "晚上好"
+        }
+    }
+}
