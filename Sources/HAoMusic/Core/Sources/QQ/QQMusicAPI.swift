@@ -1120,7 +1120,7 @@ final class QQMusicAPI {
         // 探测都是超时）时，才把未经验证的地址交给播放器继续验证，并记
         // 一条诊断。部分拒绝+部分超时、TLS 失败、Range 不支持等未定论
         // 不再放行：本档记一次未定论，由降档链继续试下一档。
-        let allTimedOut = !outcomes.isEmpty && outcomes.allSatisfy { $0.kind == .indeterminate && $0.probe.timedOut }
+        let allTimedOut = !outcomes.isEmpty && outcomes.allSatisfy { $0.kind == .indeterminate && $0.timedOut }
         guard allTimedOut else {
             return .init(refusal: .invalidResponse)
         }
@@ -1148,6 +1148,9 @@ final class QQMusicAPI {
     private struct ProbeOutcome: Sendable {
         let candidate: ProbeCandidate
         let kind: AudioProbe.Kind
+        /// Whether this indeterminate outcome failed on a timeout (carried
+        /// from AudioProbe.timedOut — the probe itself is not stored).
+        let timedOut: Bool
     }
 
     private struct AudioProbe: Sendable {
@@ -1193,7 +1196,7 @@ final class QQMusicAPI {
                         group.cancelAll()
                         return ((candidates[index], probe), outcomes)
                     }
-                    outcomes.append(ProbeOutcome(candidate: candidates[index], kind: probe.kind))
+                    outcomes.append(ProbeOutcome(candidate: candidates[index], kind: probe.kind, timedOut: probe.timedOut))
                     if answered.count == candidates.count {
                         group.cancelAll()
                         return (nil, outcomes)
