@@ -375,7 +375,7 @@ struct LoginSheet: View {
                         Text("登录")
                     }
                 }
-                .font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(canLogin ? .white : .secondary)
+                .font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(canLogin ? Color.white : Color.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, Theme.Spacing.control)
                 .background(
                     Capsule().fill(canLogin ? AnyShapeStyle(Theme.accentGradient)
@@ -473,7 +473,7 @@ struct LoginSheet: View {
                         Text("登录")
                     }
                 }
-                .font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(cookieAttempt != nil || smsLoggingIn || syncedLoggingIn || cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .secondary : .white)
+                .font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(cookieAttempt != nil || smsLoggingIn || syncedLoggingIn || cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.white)
                 .frame(maxWidth: .infinity).padding(.vertical, Theme.Spacing.control)
                 .background(
                     Capsule().fill(cookieAttempt != nil || smsLoggingIn || syncedLoggingIn || cookieHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
