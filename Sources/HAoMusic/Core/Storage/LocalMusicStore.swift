@@ -491,7 +491,7 @@ final class LocalMusicStore: ObservableObject {
     /// alone until the next launch (or a manual retry) — no unbounded
     /// background retry loop. Runs when the local music page is opened
     /// (via `refresh()`) and after a foreground return.
-    func retryMissingMetadata(maxCount: Int = Self.metadataRetryBatchSize) async {
+    func retryMissingMetadata(maxCount: Int = LocalMusicStore.metadataRetryBatchSize) async {
         let ids = entries
             .filter { $0.durationMS == 0 }
             .filter { (metadataFailureCounts[$0.id] ?? 0) < Self.metadataRetryLimit }
