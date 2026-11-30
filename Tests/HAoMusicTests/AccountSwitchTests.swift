@@ -171,7 +171,7 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertNil(auth.collectionCredential, "A uin without a key cookie yields no collection credential")
     }
 
-    func testQQCollectionCredential_FullCookiesGiveCredential() {
+    func testQQCollectionCredential_FullCookiesGiveCredential() throws {
         let auth = QQMusicAuth(persistsSession: false)
         auth.importCookies(["uin": "0012345", "musickey": "KEY-1"], nickname: "Tester")
         XCTAssertTrue(auth.isLoggedIn)
