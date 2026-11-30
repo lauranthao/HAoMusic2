@@ -190,6 +190,9 @@ struct ArtistDetailView: View {
                     player.play(tracks: hotSongs, source: .artist(artistID),
                                 context: .artist(id: artistID, name: artist.name))
                 },
+                onShuffle: { playShuffled() },
+                canShuffle: !hotSongs.isEmpty,
+                shareText: artistShareText,
                 showsSaveButton: account.isLoggedIn,
                 saveAccessibilityLabel: isFollowed ? String(localized: "取消关注歌手") : String(localized: "关注歌手")
             ) {
@@ -220,9 +223,14 @@ struct ArtistDetailView: View {
                 ? nil : "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑"
         ) {
             HStack(spacing: Theme.Spacing.control) {
-                DetailPlayButton {
+                DetailPlayButton(disabled: hotSongs.isEmpty) {
                     player.play(tracks: hotSongs, source: .artist(artistID),
                                 context: .artist(id: artistID, name: artist.name))
+                }
+
+                DetailSecondaryButton(title: String(localized: "随机播放"), systemImage: "shuffle",
+                                      disabled: hotSongs.isEmpty) {
+                    playShuffled()
                 }
 
                 if account.isLoggedIn {
@@ -234,8 +242,36 @@ struct ArtistDetailView: View {
                     }
                     blacklistMenu
                 }
+
+                DetailShareButton(shareText: artistShareText)
             }
         }
+    }
+
+    /// 随机播放：开随机队列（若未开），从一首随机热门单曲起播，之后
+    /// 按随机顺序走。只用 PlayerService 已有的 toggleShuffle / play，不碰 Core。
+    private func playShuffled() {
+        guard !hotSongs.isEmpty else { return }
+        if !player.shuffleEnabled { player.toggleShuffle() }
+        player.play(tracks: hotSongs, source: .artist(artistID),
+                    startAt: hotSongs.randomElement(),
+                    context: artist.map { .artist(id: artistID, name: $0.name) })
+    }
+
+    /// 分享文案：真实歌手名、曲数、专辑数（为 0 的一项不写）；链接只
+    /// 在网易平台时附网易歌手页，其他平台的 id 在网易站上无对应页，不附。
+    private var artistShareText: String {
+        guard let artist else { return String(localized: "歌手") }
+        var text = artist.name
+        var parts: [String] = []
+        if artist.musicSize > 0 { parts.append("\(artist.musicSize) 首歌曲") }
+        if artist.albumSize > 0 { parts.append("\(artist.albumSize) 张专辑") }
+        if !parts.isEmpty { text += " · " + parts.joined(separator: " · ") }
+        if account.provider == .netease, artistID > 0,
+           let url = Upstream.webURL("/#/artist?id=\(artistID)") {
+            text += "\n\(url.absoluteString)"
+        }
+        return text
     }
 
     @ViewBuilder

@@ -31,7 +31,7 @@ struct DownloadedMusicView: View {
                 if !downloads.isReady, downloads.errorMessage == nil {
                     ProgressView().frame(maxWidth: .infinity, minHeight: Self.stateMinHeight)
                 } else if let error = downloads.errorMessage, displayed.isEmpty {
-                    EmptyStateView(icon: "exclamationmark.triangle", title: "无法读取下载", subtitle: LocalizedStringKey(error))
+                    ErrorStateView(message: error) { Task { await downloads.start(); await downloads.refreshLibrary() } }
                         .frame(minHeight: Self.stateMinHeight)
                 } else if displayed.isEmpty {
                     EmptyStateView(icon: "arrow.down.circle", title: "还没有下载歌曲",

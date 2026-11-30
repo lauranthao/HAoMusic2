@@ -89,13 +89,31 @@ struct AlbumDetailView: View {
             } else if let errorMessage {
                 ErrorStateView(message: errorMessage) { Task { await load() } }
                     .frame(minHeight: 400)
+            } else {
+                EmptyStateView(icon: "square.stack", title: "无法载入专辑")
+                    .frame(minHeight: 400)
             }
         } rows: { layout in
-            TrackListView(tracks: displayedTracks, source: .album(albumID),
+            TrackListView(tracks: displayedTracks, style: .albumTrack, source: .album(albumID),
                           context: album.map { .album(id: albumID, name: $0.name) }, layout: layout)
                 .padding(.horizontal, isCompact ? 6 : Theme.Layout.trackListInset)
         } footer: {
             VStack(alignment: .leading, spacing: isCompact ? Theme.Spacing.component : Theme.Spacing.section) {
+                if !isLoading, errorMessage == nil {
+                    if tracks.isEmpty {
+                        Text("专辑暂无歌曲")
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 32)
+                    } else if displayedTracks.isEmpty {
+                        Text("没有匹配的歌曲")
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 32)
+                    }
+                }
                 if !otherAlbums.isEmpty {
                     SectionHeader(title: "该歌手的其他专辑")
                         .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
@@ -181,6 +199,9 @@ struct AlbumDetailView: View {
                         player.play(tracks: displayedTracks, source: .album(albumID),
                                     context: .album(id: albumID, name: album.name))
                     },
+                    onShuffle: { playShuffled() },
+                    canShuffle: !displayedTracks.isEmpty,
+                    shareText: albumShareText,
                     saveAccessibilityLabel: isSubscribed ? String(localized: "取消收藏专辑") : String(localized: "收藏专辑")
                 ) {
                     Menu {
@@ -233,9 +254,14 @@ struct AlbumDetailView: View {
             description: album.description
         ) {
             HStack(spacing: Theme.Spacing.control) {
-                DetailPlayButton {
+                DetailPlayButton(disabled: tracks.isEmpty) {
                     player.play(tracks: tracks, source: .album(albumID),
                                 context: .album(id: albumID, name: album.name))
+                }
+
+                DetailSecondaryButton(title: String(localized: "随机播放"), systemImage: "shuffle",
+                                      disabled: tracks.isEmpty) {
+                    playShuffled()
                 }
 
                 DownloadCollectionButton(tracks: tracks, owner: "album:\(albumID)", name: album.name)
@@ -248,8 +274,35 @@ struct AlbumDetailView: View {
                         toggleSubscribe()
                     }
                 }
+
+                DetailShareButton(shareText: albumShareText)
             }
         }
+    }
+
+    /// 随机播放：开随机队列（若未开），从一首随机歌起播，之后按随机
+    /// 顺序走。只用 PlayerService 已有的 toggleShuffle / play，不碰 Core。
+    /// 搜歌过滤后只随机播过滤出的歌，与全部播放保持一致。
+    private func playShuffled() {
+        guard !displayedTracks.isEmpty else { return }
+        if !player.shuffleEnabled { player.toggleShuffle() }
+        player.play(tracks: displayedTracks, source: .album(albumID),
+                    startAt: displayedTracks.randomElement(),
+                    context: album.map { .album(id: albumID, name: $0.name) })
+    }
+
+    /// 分享文案：真实专辑名、歌手、曲数；链接只在网易平台时附网易
+    /// 专辑页，其他平台的 id 在网易站上无对应页，不附。
+    private var albumShareText: String {
+        guard let album else { return String(localized: "专辑") }
+        var text = album.name
+        if let artist = headerArtist?.name { text += " · \(artist)" }
+        text += " · \(tracks.count) 首歌曲"
+        if account.provider == .netease, albumID > 0,
+           let url = Upstream.webURL("/#/album?id=\(albumID)") {
+            text += "\n\(url.absoluteString)"
+        }
+        return text
     }
 
     private var totalDuration: String {

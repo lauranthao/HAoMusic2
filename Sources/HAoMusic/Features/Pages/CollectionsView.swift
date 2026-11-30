@@ -74,7 +74,7 @@ struct CollectionsView: View {
                                                 .clipShape(Circle())
                                                 .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                                             Text(artist.name)
-                                                .font(.system(size: 13, weight: .medium))
+                                                .font(Theme.Typography.caption.weight(.medium))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                         }

@@ -761,6 +761,7 @@ struct IOSLibraryView: View {
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
     @State private var recentPlays: [RecentPlay] = []
+    @State private var isLoadingRecents = true
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var localMusic = LocalMusicStore.shared
     private let player = PlayerService.shared
@@ -784,7 +785,7 @@ struct IOSLibraryView: View {
                 }
 
                 SyncedLoginButtons()
-                    .padding(.horizontal, Theme.Spacing.component)
+                    .padding(.horizontal, Theme.Layout.contentInset)
 
                 statsRow
                     .padding(.horizontal, Theme.Layout.contentInset)
@@ -792,16 +793,24 @@ struct IOSLibraryView: View {
                 quickGrid
                     .padding(.horizontal, Theme.Layout.contentInset)
 
-                if account.hasAuthCookie {
-                    if !recentPlays.isEmpty {
-                        SectionHeader(title: "最近播放") {
-                            openDestination(.recents)
-                        }
-                        .padding(.horizontal, Theme.Layout.contentInset)
+                if account.hasAuthCookie, MusicProviderContext.shared.current != .qq {
+                    SectionHeader(title: "最近播放") {
+                        openDestination(.recents)
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
 
+                    if isLoadingRecents {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Theme.Spacing.section)
+                    } else if recentPlays.isEmpty {
+                        ShelfEmptyRow(title: "暂无播放记录")
+                    } else {
                         recentShelf
                     }
+                }
 
+                if account.hasAuthCookie {
                     // 02-F-15: the last library load failed — say so in
                     // the library content area (not on the login card) and
                     // offer a retry instead of a silently empty list.
@@ -837,17 +846,18 @@ struct IOSLibraryView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
 
-                    createdPlaylistList(phoneCreatedPlaylists)
+                    if phoneCreatedPlaylists.isEmpty {
+                        ShelfEmptyRow(title: "还没有创建歌单")
+                    } else {
+                        createdPlaylistList(phoneCreatedPlaylists)
+                    }
 
                     SectionHeader(title: "收藏的歌单") {
                         openDestination(.librarySection(.subscribedPlaylists))
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                     if account.subscribedPlaylists.isEmpty {
-                        Text("暂无收藏歌单")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, Theme.Layout.contentInset)
+                        ShelfEmptyRow(title: "暂无收藏歌单")
                     } else {
                         playlistShelf(account.subscribedPlaylists)
                     }
@@ -857,10 +867,7 @@ struct IOSLibraryView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                     if account.likedAlbums.isEmpty {
-                        Text("还没有收藏专辑")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, Theme.Layout.contentInset)
+                        ShelfEmptyRow(title: "还没有收藏专辑")
                     } else {
                         albumShelf(account.likedAlbums)
                     }
@@ -870,10 +877,7 @@ struct IOSLibraryView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                     if account.likedArtists.isEmpty {
-                        Text("还没有收藏歌手")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, Theme.Layout.contentInset)
+                        ShelfEmptyRow(title: "还没有收藏歌手")
                     } else {
                         artistShelf(account.likedArtists)
                     }
@@ -1014,13 +1018,17 @@ struct IOSLibraryView: View {
             statCell(icon: "heart", title: "喜欢", count: account.likedSongsPlaylist?.trackCount ?? 0) {
                 openDestination(.likedSongs)
             }
+            Divider()
             statCell(icon: "arrow.down", title: "下载", count: downloads.offlineTracks.filter(\.isDownloaded).count) {
                 openDestination(.downloaded)
             }
+            Divider()
             statCell(icon: "music.note", title: "本地", count: localMusic.tracks.count) {
                 openDestination(.localMusic)
             }
         }
+        .padding(.vertical, Theme.Spacing.small)
+        .compatGlass(in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
     }
 
     private func statCell(icon: String, title: String, count: Int, action: @escaping () -> Void) -> some View {
@@ -1031,7 +1039,7 @@ struct IOSLibraryView: View {
                 Text("\(count)").monospacedDigit()
             }
             .font(Theme.Typography.secondary.weight(.medium))
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.plain)
     }
@@ -1058,8 +1066,10 @@ struct IOSLibraryView: View {
         Button(action: action) {
             VStack(spacing: Theme.Spacing.small) {
                 Image(systemName: icon)
-                    .font(.system(size: 28))
+                    .font(.system(size: 20))
                     .foregroundStyle(.primary)
+                    .frame(width: 48, height: 48)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                 Text(title)
                     .font(Theme.Typography.secondary)
                     .lineLimit(1)
@@ -1107,6 +1117,8 @@ struct IOSLibraryView: View {
     }
 
     private func loadRecents() async {
+        isLoadingRecents = true
+        defer { isLoadingRecents = false }
         guard account.hasAuthCookie else { recentPlays = []; return }
         // QQ has no recent-plays endpoint, same as RecentsView: leave the
         // shelf hidden instead of showing an empty one.
@@ -1118,7 +1130,7 @@ struct IOSLibraryView: View {
 
     private func createdPlaylistList(_ playlists: [PlaylistSummary]) -> some View {
         VStack(spacing: 0) {
-            ForEach(playlists) { playlist in
+            ForEach(Array(playlists.enumerated()), id: \.element.id) { index, playlist in
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     HStack(spacing: Theme.Spacing.small) {
                         CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
@@ -1146,6 +1158,9 @@ struct IOSLibraryView: View {
                     .padding(.vertical, Theme.Spacing.small)
                 }
                 .buttonStyle(.plain)
+                if index < playlists.count - 1 {
+                    Divider()
+                }
             }
         }
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -1153,7 +1168,7 @@ struct IOSLibraryView: View {
 
     private func playlistShelf(_ playlists: [PlaylistSummary]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(playlists) { playlist in
                     NavigationLink(value: Destination.playlist(playlist.id)) {
                         CoverCardBody(
@@ -1171,7 +1186,7 @@ struct IOSLibraryView: View {
 
     private func albumShelf(_ albums: [AlbumSummary]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(albums) { album in
                     NavigationLink(value: Destination.album(album.id)) {
                         CoverCardBody(
@@ -1189,7 +1204,7 @@ struct IOSLibraryView: View {
 
     private func artistShelf(_ artists: [ArtistSummary]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(artists) { artist in
                     NavigationLink(value: Destination.artist(artist.id)) {
                         VStack(spacing: Theme.Spacing.small) {
@@ -1238,7 +1253,7 @@ struct LibrarySectionView: View {
                         NavigationLink(value: Destination.playlist(playlist.id)) {
                             HStack(spacing: Theme.Spacing.small) {
                                 CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
-                                    .frame(width: 32, height: 32)
+                                    .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
                                         .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
@@ -1251,7 +1266,12 @@ struct LibrarySectionView: View {
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
                                 }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
                             }
+                            .contentShape(Rectangle())
                             .padding(.vertical, Theme.Spacing.small)
                         }
                         .buttonStyle(.plain)

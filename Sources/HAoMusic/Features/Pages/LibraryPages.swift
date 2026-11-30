@@ -20,6 +20,7 @@ struct RecentsView: View {
     /// Which tab `records` holds, so a revisit refreshes in place.
     @State private var loadedMode: Mode?
     @State private var isLoading = true
+    @State private var loadError: String?
 
     @EnvironmentObject private var account: AccountStore
     private let player = PlayerService.shared
@@ -50,6 +51,9 @@ struct RecentsView: View {
                 if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
+                } else if let loadError, records.isEmpty {
+                    ErrorStateView(message: loadError) { Task { await load() } }
+                        .frame(minHeight: 300)
                 } else if records.isEmpty {
                     EmptyStateView(icon: "clock", title: "暂无播放记录")
                         .frame(minHeight: 300)
@@ -105,6 +109,7 @@ struct RecentsView: View {
         // Switching tabs shows the spinner instead of the other tab's rows.
         let requested = mode
         let provider = MusicProviderContext.shared.current
+        loadError = nil
         // Which provider × tab combinations have a read endpoint
         // (MusicServiceCatalog .recentPlays / .playRanking): 最近播放 has
         // no QQ endpoint, and the ranking tabs have no qishui / bodian
@@ -125,12 +130,18 @@ struct RecentsView: View {
             }
             isLoading = records.isEmpty
             // 本周 period 2，总排行 period 4（Coda NeteaseAPI.playRecords）。
-            let ranking = (try? await PlatformMusicAPI.shared.qqListeningRank(period: requested == .week ? 2 : 4)) ?? []
-            let loaded = ranking.map { Record(song: $0.song, detail: String(localized: "\($0.playCount) 次")) }
-            guard !Task.isCancelled, requested == mode else { return }
-            records = loaded
-            loadedMode = requested
-            isLoading = false
+            do {
+                let ranking = try await PlatformMusicAPI.shared.qqListeningRank(period: requested == .week ? 2 : 4)
+                let loaded = ranking.map { Record(song: $0.song, detail: String(localized: "\($0.playCount) 次")) }
+                guard !Task.isCancelled, requested == mode else { return }
+                records = loaded
+                loadedMode = requested
+                isLoading = false
+            } catch {
+                guard !Task.isCancelled, requested == mode else { return }
+                loadError = error.localizedDescription
+                isLoading = false
+            }
             return
         }
         // Only the NetEase ranking path needs a NetEase uid. 最近播放 and
@@ -149,19 +160,25 @@ struct RecentsView: View {
             loadedMode = nil
         }
         isLoading = records.isEmpty
-        let loaded: [Record]
-        switch requested {
-        case .recent:
-            let plays = (try? await MusicAPI.recentSongs()) ?? []
-            loaded = plays.map { Record(song: $0.song, detail: Self.relativeTime($0.playedAt)) }
-        case .week, .allTime:
-            let ranking = (try? await MusicAPI.playRecords(uid: rankingUID ?? 0, week: requested == .week)) ?? []
-            loaded = ranking.map { Record(song: $0.song, detail: String(localized: "\($0.playCount) 次")) }
+        do {
+            let loaded: [Record]
+            switch requested {
+            case .recent:
+                let plays = try await MusicAPI.recentSongs()
+                loaded = plays.map { Record(song: $0.song, detail: Self.relativeTime($0.playedAt)) }
+            case .week, .allTime:
+                let ranking = try await MusicAPI.playRecords(uid: rankingUID ?? 0, week: requested == .week)
+                loaded = ranking.map { Record(song: $0.song, detail: String(localized: "\($0.playCount) 次")) }
+            }
+            guard !Task.isCancelled, requested == mode else { return }
+            records = loaded
+            loadedMode = requested
+            isLoading = false
+        } catch {
+            guard !Task.isCancelled, requested == mode else { return }
+            loadError = error.localizedDescription
+            isLoading = false
         }
-        guard !Task.isCancelled, requested == mode else { return }
-        records = loaded
-        loadedMode = requested
-        isLoading = false
     }
 
     private static func relativeTime(_ date: Date?) -> String? {

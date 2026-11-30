@@ -127,10 +127,17 @@ struct PlaylistDetailHero<Actions: View>: View {
                 .frame(width: 160, height: 14)
                 .padding(.top, Theme.Spacing.small)
 
-            HStack(spacing: Theme.Spacing.control) {
-                SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
-                SkeletonView(cornerRadius: 28).frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
-                SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
+            VStack(spacing: Theme.Spacing.control) {
+                HStack(spacing: Theme.Spacing.control) {
+                    SkeletonView(cornerRadius: 28).frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                    SkeletonView(cornerRadius: 28).frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                }
+                HStack(spacing: Theme.Spacing.control) {
+                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
+                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
+                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             .frame(maxWidth: 328)
             .padding(.horizontal, Theme.Spacing.component)
@@ -276,6 +283,24 @@ struct DetailSecondaryButton: View {
         }
         .buttonStyle(.pressable)
         .disabled(disabled)
+    }
+}
+
+/// System share sheet for a wide detail header, styled exactly like
+/// DetailSecondaryButton (same font, padding, 6% fill capsule).
+struct DetailShareButton: View {
+    let shareText: String
+
+    var body: some View {
+        ShareLink(item: shareText) {
+            Label("分享", systemImage: "square.and.arrow.up")
+                .font(Theme.Typography.secondary.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("分享")
     }
 }
 
@@ -445,6 +470,7 @@ struct DetailWideHeader<Actions: View>: View {
                 Spacer(minLength: Theme.Spacing.tight)
                 HStack(spacing: Theme.Spacing.control) {
                     SkeletonView(cornerRadius: 17).frame(width: 120, height: 34)
+                    SkeletonView(cornerRadius: 17).frame(width: 96, height: 34)
                     SkeletonView(cornerRadius: 17).frame(width: 34, height: 34)
                 }
             }
@@ -518,8 +544,10 @@ struct PlaylistHeader<Hero: View>: View {
     }
 }
 
-/// Three-button action row: glass star, gradient "播放" capsule, glass more.
-/// (PlaylistPrimaryActions; the star shows a checkmark when saved.)
+/// Two-row action area, Apple Music detail-page layout: row one is the
+/// Play / Shuffle pair (two equal 56pt capsules, gradient Play + glass
+/// Shuffle); row two is the centred 56pt glass circles — save, share,
+/// more. All four actions are top-level; none is buried in the menu.
 struct PlaylistPrimaryActions<More: View>: View {
     let isSaved: Bool
     let canSave: Bool
@@ -527,6 +555,12 @@ struct PlaylistPrimaryActions<More: View>: View {
     let isSaving: Bool
     let onToggleSaved: () -> Void
     let onPlayAll: () -> Void
+    let onShuffle: () -> Void
+    let canShuffle: Bool
+    /// Plain-text share body (real title / creator / counts, plus the
+    /// NetEase web link only when this collection is a NetEase one):
+    /// ShareLink opens the system share sheet with it.
+    let shareText: String
     var leadingIcon: String? = nil
     var primaryTitle: LocalizedStringKey = "播放"
     var primaryIcon: String? = "play.fill"
@@ -535,48 +569,75 @@ struct PlaylistPrimaryActions<More: View>: View {
     @ViewBuilder var more: () -> More
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
-            if showsSaveButton {
-                Button(action: onToggleSaved) {
+        VStack(spacing: Theme.Spacing.control) {
+            HStack(spacing: Theme.Spacing.control) {
+                Button(action: onPlayAll) {
                     Group {
-                        if let leadingIcon {
-                            Image(systemName: leadingIcon)
-                        } else if isSaved {
-                            Image(systemName: "checkmark")
+                        if let primaryIcon {
+                            Label(primaryTitle, systemImage: primaryIcon)
                         } else {
-                            Image(systemName: "star")
+                            Text(primaryTitle)
                         }
                     }
-                    .font(.system(size: 24, weight: .semibold))
-                    .frame(width: 56, height: 56)
-                    .compatGlass(interactive: true, in: Circle())
-                    .contentShape(Circle())
+                    .font(Theme.Typography.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(.white)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canSave || isSaving)
-                .accessibilityLabel(saveAccessibilityLabel
-                    ?? (isSaved ? String(localized: "取消收藏") : String(localized: "收藏")))
-            }
+                .disabled(!canPlay)
 
-            Button(action: onPlayAll) {
-                Group {
-                    if let primaryIcon {
-                        Label(primaryTitle, systemImage: primaryIcon)
-                    } else {
-                        Text(primaryTitle)
-                    }
+                Button(action: onShuffle) {
+                    Label("随机播放", systemImage: "shuffle")
+                        .font(Theme.Typography.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .foregroundStyle(Theme.accent)
+                        .compatGlass(interactive: true, in: Capsule())
                 }
-                .font(Theme.Typography.body.weight(.semibold))
-                .frame(minWidth: 116, maxWidth: .infinity)
-                .frame(height: 56)
-                .foregroundStyle(.white)
-                .background(Theme.accentGradient, in: Capsule())
-                .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
+                .buttonStyle(.plain)
+                .disabled(!canShuffle)
+                .accessibilityLabel("随机播放")
             }
-            .buttonStyle(.plain)
-            .disabled(!canPlay)
 
-            more()
+            HStack(spacing: Theme.Spacing.control) {
+                if showsSaveButton {
+                    Button(action: onToggleSaved) {
+                        Group {
+                            if let leadingIcon {
+                                Image(systemName: leadingIcon)
+                            } else if isSaved {
+                                Image(systemName: "checkmark")
+                            } else {
+                                Image(systemName: "star")
+                            }
+                        }
+                        .font(.system(size: 24, weight: .semibold))
+                        .frame(width: 56, height: 56)
+                        .compatGlass(interactive: true, in: Circle())
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSave || isSaving)
+                    .accessibilityLabel(saveAccessibilityLabel
+                        ?? (isSaved ? String(localized: "取消收藏") : String(localized: "收藏")))
+                }
+
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 24, weight: .semibold))
+                        .frame(width: 56, height: 56)
+                        .compatGlass(interactive: true, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("分享")
+
+                more()
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)

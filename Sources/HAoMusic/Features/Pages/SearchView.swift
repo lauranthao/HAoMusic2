@@ -27,6 +27,26 @@ final class SearchHistory: ObservableObject {
         records = []
         UserDefaults.standard.removeObject(forKey: Self.storageKey)
     }
+
+    /// Delete one record (the × on its chip). "清除" still removes all.
+    func remove(_ record: String) {
+        guard records.contains(record) else { return }
+        records.removeAll { $0 == record }
+        UserDefaults.standard.set(records, forKey: Self.storageKey)
+    }
+}
+
+/// One search-suggestion row: a NetEase entity (song / artist / album)
+/// or a QQ keyword. Tapping one runs a search for its title — suggestions
+/// never navigate or play directly, so there is no dead end.
+struct SearchSuggestion: Identifiable, Hashable {
+    enum Kind { case song, artist, album, keyword }
+
+    let id: String
+    let title: String
+    let subtitle: String?
+    let kind: Kind
+    let coverURL: URL?
 }
 
 @MainActor
@@ -49,6 +69,18 @@ final class SearchViewModel: ObservableObject {
     @Published var playlists: [PlaylistSummary] = []
     @Published var loadedTabs: Set<Tab> = []
     @Published private var loadingTabs: Set<Tab> = []
+    /// Tabs whose last load failed (network / 5s cap): the page shows a
+    /// visible error row with retry instead of painting the failure as
+    /// "no results". Cleared by setQuery and by a successful load.
+    @Published var failedTabs: Set<Tab> = []
+    /// Suggestion rows for the current query (NetEase entities / QQ
+    /// keywords). Only shown while the tab has no results to show.
+    @Published var suggestions: [SearchSuggestion] = []
+    /// QQ hot search words (GetHotkeyForQQMusicMobile). Empty on every
+    /// other platform: no callable hot-search endpoint exists there.
+    @Published var hotWords: [String] = []
+    /// The query suggestions were last fetched for; tab switches reuse them.
+    private var suggestionsQuery = ""
     /// Bumped on every query change so responses to an older query are dropped.
     private var generation = 0
 
@@ -77,6 +109,9 @@ final class SearchViewModel: ObservableObject {
         generation &+= 1
         loadedTabs.removeAll()
         loadingTabs.removeAll()
+        failedTabs.removeAll()
+        suggestions = []
+        suggestionsQuery = ""
         songs = []
         artists = []
         albums = []
@@ -126,6 +161,62 @@ final class SearchViewModel: ObservableObject {
         return first
     }
 
+    /// Suggestion rows for a query, from the current platform's real
+    /// suggestion endpoint. Kugou / Qishui / Bodian have no callable
+    /// suggestion endpoint in Core (their catalog names are unimplemented),
+    /// so they return no rows instead of invented ones.
+    private static func fetchSuggestions(for keyword: String) async -> [SearchSuggestion] {
+        switch MusicProviderContext.shared.current {
+        case .netease:
+            guard let body = try? await MusicAPI.searchSuggest(keyword) else { return [] }
+            var rows: [SearchSuggestion] = []
+            for track in (body.songs ?? []).prefix(4) {
+                rows.append(SearchSuggestion(id: "song:\(track.id)", title: track.name,
+                                             subtitle: track.artistNames.isEmpty ? nil : track.artistNames,
+                                             kind: .song, coverURL: track.album.picUrl?.resizedImageURL(96)))
+            }
+            for artist in (body.artists ?? []).prefix(2) {
+                rows.append(SearchSuggestion(id: "artist:\(artist.id)", title: artist.name,
+                                             subtitle: String(localized: "歌手"), kind: .artist,
+                                             coverURL: artist.picUrl?.resizedImageURL(96)))
+            }
+            for album in (body.albums ?? []).prefix(2) {
+                rows.append(SearchSuggestion(id: "album:\(album.id)", title: album.name,
+                                             subtitle: album.artistName, kind: .album,
+                                             coverURL: album.picUrl?.resizedImageURL(96)))
+            }
+            return rows
+        case .qq:
+            guard let keywords = try? await QQMusicAPI.shared.searchSuggestions(keyword: keyword) else { return [] }
+            return Array(keywords.prefix(8)).map {
+                SearchSuggestion(id: "keyword:\($0)", title: $0, subtitle: nil, kind: .keyword, coverURL: nil)
+            }
+        case .kugou, .qishui, .bodian:
+            return []
+        }
+    }
+
+    /// QQ hot search (GetHotkeyForQQMusicMobile, top 10). Other platforms
+    /// have no callable hot-search endpoint in Core, so the section stays
+    /// hidden there instead of showing invented words. A failed fetch
+    /// leaves the list empty — the section hides, no error row for an
+    /// auxiliary block.
+    func loadHotWordsIfNeeded() async {
+        guard MusicProviderContext.shared.current == .qq else {
+            hotWords = []
+            return
+        }
+        guard hotWords.isEmpty else { return }
+        hotWords = (try? await QQMusicAPI.shared.hotKeys(limit: 10)) ?? []
+    }
+
+    /// Retry a failed tab: clear the failure flag first so the spinner
+    /// shows during the retry, then walk the normal load path.
+    func retry(tab: Tab) async {
+        failedTabs.remove(tab)
+        await load(tab: tab)
+    }
+
     func load(tab: Tab) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -135,6 +226,18 @@ final class SearchViewModel: ObservableObject {
         loadingTabs.insert(tab)
         defer {
             if generation == requestGeneration { loadingTabs.remove(tab) }
+        }
+
+        // Suggestions are query-scoped, not tab-scoped: fetch once per
+        // query (tab switches reuse them) and show them while this tab
+        // has no results yet — during load, on failure, or settled-empty.
+        if suggestionsQuery != trimmed {
+            suggestionsQuery = trimmed
+            Task {
+                let fetched = await Self.fetchSuggestions(for: trimmed)
+                guard generation == requestGeneration else { return }
+                suggestions = fetched
+            }
         }
 
         // A failed request leaves the tab unloaded so submitting again retries
@@ -154,23 +257,26 @@ final class SearchViewModel: ObservableObject {
             playlists = playlistResult?.playlists ?? []
             if songResult == nil || artistResult == nil || albumResult == nil || playlistResult == nil {
                 loadedTabs.remove(tab)
+                failedTabs.insert(tab)
+            } else {
+                failedTabs.remove(tab)
             }
         case .songs:
             let result = await cappedSearch(trimmed, .songs, 100, 0)
             guard generation == requestGeneration else { return }
-            if let result { songs = result.songs ?? [] } else { loadedTabs.remove(tab) }
+            if let result { songs = result.songs ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
         case .artists:
             let result = await cappedSearch(trimmed, .artists, 50, 0)
             guard generation == requestGeneration else { return }
-            if let result { artists = result.artists ?? [] } else { loadedTabs.remove(tab) }
+            if let result { artists = result.artists ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
         case .albums:
             let result = await cappedSearch(trimmed, .albums, 50, 0)
             guard generation == requestGeneration else { return }
-            if let result { albums = result.albums ?? [] } else { loadedTabs.remove(tab) }
+            if let result { albums = result.albums ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
         case .playlists:
             let result = await cappedSearch(trimmed, .playlists, 50, 0)
             guard generation == requestGeneration else { return }
-            if let result { playlists = result.playlists ?? [] } else { loadedTabs.remove(tab) }
+            if let result { playlists = result.playlists ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
         }
     }
 }
@@ -179,6 +285,8 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @StateObject private var history = SearchHistory.shared
     @State private var searchText: String = ""
+    /// Suggestion-row artwork, the same 48pt as a TrackRow (TrackList.swift).
+    @ScaledMetric(relativeTo: .body) private var suggestionArtworkSize: CGFloat = 48
 
     init(query: String) {
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -239,8 +347,14 @@ struct SearchView: View {
             TrackListScrollView(trackIDs: model.songs.map(\.id)) {
                 VStack(spacing: Theme.Layout.sectionSpacing) {
                     tabPicker
+                    suggestionSection
                     if model.isLoading && currentEmpty {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    } else if model.failedTabs.contains(model.tab) && currentEmpty {
+                        ErrorStateView(message: String(localized: "网络连接失败")) {
+                            Task { await model.retry(tab: model.tab) }
+                        }
+                        .frame(minHeight: 300)
                     } else if model.songs.isEmpty {
                         EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
                             .frame(minHeight: 300)
@@ -266,9 +380,16 @@ struct SearchView: View {
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
 
+                    suggestionSection
+
                     if model.isLoading && currentEmpty {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 300)
+                    } else if model.failedTabs.contains(model.tab) && currentEmpty {
+                        ErrorStateView(message: String(localized: "网络连接失败")) {
+                            Task { await model.retry(tab: model.tab) }
+                        }
+                        .frame(minHeight: 300)
                     } else {
                         tabContent
                     }
@@ -307,8 +428,11 @@ struct SearchView: View {
                         HStack(spacing: Theme.Spacing.small) {
                             Spacer().frame(width: Theme.Layout.contentInset - 8)
                             ForEach(history.records, id: \.self) { record in
-                                Button { runSearch(record) } label: { Text(record) }
-                                    .buttonStyle(.chip(isSelected: false))
+                                HistoryChip(record: record,
+                                            onSearch: { runSearch(record) },
+                                            onDelete: {
+                                                withAnimation(AppAnimation.quick) { history.remove(record) }
+                                            })
                             }
                             Spacer().frame(width: Theme.Layout.contentInset - 8)
                         }
@@ -316,7 +440,12 @@ struct SearchView: View {
                     }
                     .shelfEdgeClip()
                 }
-            } else {
+            }
+            if MusicProviderContext.shared.current == .qq, !model.hotWords.isEmpty {
+                hotSearchSection
+            }
+            if history.records.isEmpty
+                && (MusicProviderContext.shared.current != .qq || model.hotWords.isEmpty) {
                 // Bare empty state: no slogan, no hint. The search field
                 // above is the affordance; recents appear here once they exist.
                 EmptyStateView(icon: "magnifyingglass", title: "搜索")
@@ -325,6 +454,116 @@ struct SearchView: View {
             }
         }
         .padding(.top, Theme.Layout.pageTopPadding)
+        .task(id: MusicProviderContext.shared.authenticationKey) {
+            await model.loadHotWordsIfNeeded()
+        }
+    }
+
+    /// QQ hot search: a numbered list (Apple Music trending style), one
+    /// row per word. Only rendered for QQ with a loaded list — every other
+    /// platform has no real hot-search endpoint, so no block at all.
+    private var hotSearchSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+            SectionHeader(title: "热门搜索")
+                .padding(.horizontal, Theme.Layout.contentInset)
+            VStack(spacing: 0) {
+                ForEach(Array(model.hotWords.enumerated()), id: \.offset) { index, word in
+                    Button { runSearch(word) } label: {
+                        HStack(spacing: Theme.Spacing.control) {
+                            Text("\(index + 1)")
+                                .font(Theme.Typography.secondary.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, alignment: .leading)
+                            Text(word)
+                                .font(Theme.Typography.body)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                        .padding(.vertical, Theme.Spacing.small)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < model.hotWords.count - 1 {
+                        Divider()
+                            .padding(.leading, Theme.Layout.contentInset + 20 + Theme.Spacing.control)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Suggestion rows for the current query, shown only while this tab
+    /// has no results (loading, failed, or settled-empty). Tapping a row
+    /// searches for its title. NetEase rows carry the entity's cover;
+    /// QQ rows are plain keywords.
+    private var suggestionSection: some View {
+        Group {
+            if !model.suggestions.isEmpty, currentEmpty {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                    SectionHeader(title: "搜索建议")
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    VStack(spacing: 0) {
+                        ForEach(Array(model.suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                            Button { runSearch(suggestion.title) } label: {
+                                HStack(spacing: Theme.Spacing.control) {
+                                    suggestionIcon(for: suggestion)
+                                    VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                                        Text(suggestion.title)
+                                            .font(Theme.Typography.trackTitle)
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if let subtitle = suggestion.subtitle, !subtitle.isEmpty {
+                                            Text(subtitle)
+                                                .font(Theme.Typography.secondary)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, Theme.Layout.contentInset)
+                                .padding(.vertical, Theme.Spacing.small)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if index < model.suggestions.count - 1 {
+                                Divider()
+                                    .padding(.leading, Theme.Layout.contentInset + suggestionArtworkSize + Theme.Spacing.control)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func suggestionIcon(for suggestion: SearchSuggestion) -> some View {
+        switch suggestion.kind {
+        case .keyword:
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .frame(width: suggestionArtworkSize, height: suggestionArtworkSize)
+        case .artist:
+            CachedAsyncImage(url: suggestion.coverURL)
+                .frame(width: suggestionArtworkSize, height: suggestionArtworkSize)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        case .song, .album:
+            CachedAsyncImage(url: suggestion.coverURL)
+                .frame(width: suggestionArtworkSize, height: suggestionArtworkSize)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+        }
     }
 
     private var currentEmpty: Bool {
@@ -436,5 +675,41 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+/// One history chip: tap the word to search again, tap × to delete
+/// just that record. Two sibling buttons inside one capsule — never a
+/// button inside a button — so each hit area is unambiguous.
+///
+/// The capsule metrics are copied from ChipButtonStyle (12pt label,
+/// 12pt horizontal / 6pt vertical padding, .primary 0.06 fill): the chip
+/// is one capsule holding two buttons, so the style itself cannot be
+/// applied to either button alone. Known deviation: no 0.95 press scale
+/// (that feedback belongs to a single Button).
+private struct HistoryChip: View {
+    let record: String
+    let onSearch: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.tight) {
+            Button(action: onSearch) { Text(record) }
+                .buttonStyle(.plain)
+            Button(action: onDelete) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("删除搜索记录 \(record)")
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, Theme.Spacing.control)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(.primary.opacity(0.06)))
+        .foregroundStyle(.primary)
     }
 }
