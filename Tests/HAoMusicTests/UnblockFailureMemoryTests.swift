@@ -35,8 +35,8 @@ final class UnblockFailureMemoryTests: XCTestCase {
 
     func testRememberNoMatchReasonIsReturned() async {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 1)
-        XCTAssertEqual(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertEqual(reason1,
             UnblockMiss.noMatch.errorDescription,
             "a remembered no-match must return its reason"
         )
@@ -44,28 +44,28 @@ final class UnblockFailureMemoryTests: XCTestCase {
 
     func testNoStreamReasonIsTheGivenReason() async {
         await UnblockFailureMemory.shared.remember(.noStream("服务器说没有完整音频"), source: .custom, trackID: 1)
-        XCTAssertEqual(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertEqual(reason1,
             "服务器说没有完整音频",
             "a remembered no-stream must return the reason it was given"
         )
     }
 
     func testReasonReturnsNilForUnrememberedTrack() async {
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 999),
+        let reason999 = await UnblockFailureMemory.shared.reason(.custom, trackID: 999)
+        XCTAssertNil(reason999,
             "a track that was never remembered must have no reason"
         )
     }
 
     func testSameSourceDifferentTracksDoNotInterfere() async {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 1)
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 2),
+        let reason2 = await UnblockFailureMemory.shared.reason(.custom, trackID: 2)
+        XCTAssertNil(reason2,
             "remembering a miss for one song must not mark a different song from the same source"
         )
-        XCTAssertEqual(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertEqual(reason1,
             UnblockMiss.noMatch.errorDescription,
             "the remembered song must still report its reason"
         )
@@ -74,8 +74,8 @@ final class UnblockFailureMemoryTests: XCTestCase {
     func testRememberOverwritesPreviousReason() async {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 1)
         await UnblockFailureMemory.shared.remember(.noStream("后来又说没有流"), source: .custom, trackID: 1)
-        XCTAssertEqual(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertEqual(reason1,
             "后来又说没有流",
             "remembering a second miss for the same song must replace the first reason"
         )
@@ -88,12 +88,12 @@ final class UnblockFailureMemoryTests: XCTestCase {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 2)
         // A manual tap on the song must re-ask instead of trusting the memory.
         await UnblockFailureMemory.shared.remove(source: .custom, trackID: 1)
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertNil(reason1,
             "removing one song must clear its remembered miss"
         )
-        XCTAssertEqual(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 2),
+        let reason2 = await UnblockFailureMemory.shared.reason(.custom, trackID: 2)
+        XCTAssertEqual(reason2,
             UnblockMiss.noMatch.errorDescription,
             "removing one song must leave other songs' misses alone"
         )
@@ -103,12 +103,12 @@ final class UnblockFailureMemoryTests: XCTestCase {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 1)
         await UnblockFailureMemory.shared.remember(.noStream("无流"), source: .custom, trackID: 2)
         await UnblockFailureMemory.shared.removeAll()
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertNil(reason1,
             "removeAll must clear the first song's miss"
         )
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 2),
+        let reason2 = await UnblockFailureMemory.shared.reason(.custom, trackID: 2)
+        XCTAssertNil(reason2,
             "removeAll must clear the second song's miss"
         )
     }
@@ -117,12 +117,12 @@ final class UnblockFailureMemoryTests: XCTestCase {
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 1)
         await UnblockFailureMemory.shared.remember(.noMatch, source: .custom, trackID: 2)
         await UnblockFailureMemory.shared.remove(source: .custom)
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 1),
+        let reason1 = await UnblockFailureMemory.shared.reason(.custom, trackID: 1)
+        XCTAssertNil(reason1,
             "removing a source must clear its first song's miss"
         )
-        XCTAssertNil(
-            await UnblockFailureMemory.shared.reason(.custom, trackID: 2),
+        let reason2 = await UnblockFailureMemory.shared.reason(.custom, trackID: 2)
+        XCTAssertNil(reason2,
             "removing a source must clear its second song's miss"
         )
     }

@@ -77,20 +77,24 @@ final class AudioCacheKeyTests: XCTestCase {
 
     func testEntry_WrongQualityReturnsNil() async throws {
         _ = try await write(trackID: 102, bytes: Data("q".utf8))
-        XCTAssertNil(try await cache.entry(for: 102, requestedQuality: "320", allowsUnblock: true),
+        let entry = try await cache.entry(for: 102, requestedQuality: "320", allowsUnblock: true)
+        XCTAssertNil(entry,
                      "A cached copy for another requested quality must not match")
     }
 
     func testEntry_UnblockSourceRequiresAllowsUnblock() async throws {
         _ = try await write(trackID: 103, bytes: Data("u".utf8), source: .unblock("kugou"))
-        XCTAssertNil(try await cache.entry(for: 103, requestedQuality: "flac", allowsUnblock: false),
+        let entry = try await cache.entry(for: 103, requestedQuality: "flac", allowsUnblock: false)
+        XCTAssertNil(entry,
                      "An unblock copy must not be served while unblock is disabled")
-        XCTAssertNotNil(try await cache.entry(for: 103, requestedQuality: "flac", allowsUnblock: true))
+        let entry2 = try await cache.entry(for: 103, requestedQuality: "flac", allowsUnblock: true)
+        XCTAssertNotNil(entry2)
     }
 
     func testEntry_OriginReadableWithoutUnblock() async throws {
         _ = try await write(trackID: 104, bytes: Data("o".utf8), source: .origin)
-        XCTAssertNotNil(try await cache.entry(for: 104, requestedQuality: "flac", allowsUnblock: false))
+        let entry = try await cache.entry(for: 104, requestedQuality: "flac", allowsUnblock: false)
+        XCTAssertNotNil(entry)
     }
 
     // MARK: - Metadata filenames (the observable form of metadataFileName)
@@ -146,13 +150,13 @@ final class AudioCacheKeyTests: XCTestCase {
         let other = try await cache.entry(for: 401, requestedQuality: "flac", allowsUnblock: true,
                                           accountScope: "netease:222", provider: "netease")
         XCTAssertNil(other, "Account B must not read account A's cached copy")
-        XCTAssertNotNil(try await cache.entry(for: 401, requestedQuality: "flac", allowsUnblock: true,
-                                              accountScope: "netease:111", provider: "netease"))
-        XCTAssertEqual(try await cache.cachedTrackIDs(allowsUnblock: true,
-                                                      accountScope: "netease:222", provider: "netease"),
+        let entry = try await cache.entry(for: 401, requestedQuality: "flac", allowsUnblock: true, accountScope: "netease:111", provider: "netease")
+        XCTAssertNotNil(entry)
+        let trackIDs = try await cache.cachedTrackIDs(allowsUnblock: true, accountScope: "netease:222", provider: "netease")
+        XCTAssertEqual(trackIDs,
                        Set<Int>(), "B's cached-track list must not contain A's track")
-        XCTAssertEqual(try await cache.cachedTrackIDs(allowsUnblock: true,
-                                                      accountScope: "netease:111", provider: "netease"),
+        let trackIDs2 = try await cache.cachedTrackIDs(allowsUnblock: true, accountScope: "netease:111", provider: "netease")
+        XCTAssertEqual(trackIDs2,
                        Set([401]))
     }
 
@@ -162,7 +166,8 @@ final class AudioCacheKeyTests: XCTestCase {
         let scoped = try await cache.entry(for: 501, requestedQuality: "flac", allowsUnblock: true,
                                            accountScope: "netease:123", provider: "netease")
         XCTAssertNil(scoped, "A legacy unscoped file must never match a scoped lookup")
-        XCTAssertNotNil(try await cache.entry(for: 501, requestedQuality: "flac", allowsUnblock: true),
+        let entry = try await cache.entry(for: 501, requestedQuality: "flac", allowsUnblock: true)
+        XCTAssertNotNil(entry,
                         "The same file must still be readable as a legacy copy")
     }
 
@@ -171,7 +176,8 @@ final class AudioCacheKeyTests: XCTestCase {
                             scope: (account: "netease:111", provider: "netease"))
         _ = try await write(trackID: 802, bytes: Data("b".utf8),
                             scope: (account: "netease:222", provider: "netease"))
-        XCTAssertEqual(try await cache.cachedTrackIDs(allowsUnblock: true), Set([801, 802]),
+        let trackIDs = try await cache.cachedTrackIDs(allowsUnblock: true)
+        XCTAssertEqual(trackIDs, Set([801, 802]),
                        "With no scope, every account's copies count (historical behaviour)")
     }
 
@@ -181,7 +187,10 @@ final class AudioCacheKeyTests: XCTestCase {
         let session = try await cache.beginWrite(
             trackID: 701, requestedQuality: "flac", servedQuality: "flac", source: .origin,
             fileExtension: "flac", maximumSizeMB: 500)
-        XCTAssertThrowsError(try await cache.commitAndRetain(session, byteCount: 0, contentType: nil)) { error in
+        do {
+            _ = try await cache.commitAndRetain(session, byteCount: 0, contentType: nil)
+            XCTFail("Expected emptyFile for a zero-byte commit")
+        } catch {
             guard case AudioCacheError.emptyFile = error else {
                 XCTFail("Expected emptyFile for a zero-byte commit, got \(error)")
                 return

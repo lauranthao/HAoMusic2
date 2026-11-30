@@ -47,7 +47,8 @@ final class DownloadResumeTests: XCTestCase {
         let job = HAoTestSupport.downloadJob(trackID: 1)
         let blob = Data("resume-blob-A".utf8)
         try await store.saveResumeData(blob, jobID: job.id)
-        XCTAssertEqual(await store.resumeData(jobID: job.id), blob)
+        let resumed = await store.resumeData(jobID: job.id)
+        XCTAssertEqual(resumed, blob)
     }
 
     func testResumeData_IsKeyedByJobID() async throws {
@@ -58,8 +59,10 @@ final class DownloadResumeTests: XCTestCase {
         XCTAssertNotEqual(jobA.id, jobB.id, "Test setup: the two jobs must have distinct ids")
         try await store.saveResumeData(Data("blob-a".utf8), jobID: jobA.id)
         try await store.saveResumeData(Data("blob-b".utf8), jobID: jobB.id)
-        XCTAssertEqual(await store.resumeData(jobID: jobA.id), Data("blob-a".utf8))
-        XCTAssertEqual(await store.resumeData(jobID: jobB.id), Data("blob-b".utf8))
+        let resumedA = await store.resumeData(jobID: jobA.id)
+        XCTAssertEqual(resumedA, Data("blob-a".utf8))
+        let resumedB = await store.resumeData(jobID: jobB.id)
+        XCTAssertEqual(resumedB, Data("blob-b".utf8))
         XCTAssertEqual(try resumeFileNames(in: dir),
                        ["\(jobA.id.uuidString).resume", "\(jobB.id.uuidString).resume"].sorted(),
                        "One resume file per job id, named after the job id")
@@ -70,9 +73,11 @@ final class DownloadResumeTests: XCTestCase {
         defer { HAoTestSupport.remove(dir) }
         let job = HAoTestSupport.downloadJob(trackID: 3)
         try await store.saveResumeData(Data("blob".utf8), jobID: job.id)
-        XCTAssertNotNil(await store.resumeData(jobID: job.id))
+        let resumed = await store.resumeData(jobID: job.id)
+        XCTAssertNotNil(resumed)
         try await store.saveResumeData(nil, jobID: job.id)
-        XCTAssertNil(await store.resumeData(jobID: job.id), "Saving nil must delete the blob")
+        let resumed2 = await store.resumeData(jobID: job.id)
+        XCTAssertNil(resumed2, "Saving nil must delete the blob")
         XCTAssertEqual(try resumeFileNames(in: dir), [], "No resume file may remain after nil")
     }
 
@@ -81,7 +86,8 @@ final class DownloadResumeTests: XCTestCase {
         defer { HAoTestSupport.remove(dir) }
         let job = HAoTestSupport.downloadJob(trackID: 4)
         try await store.saveResumeData(nil, jobID: job.id)
-        XCTAssertNil(await store.resumeData(jobID: job.id))
+        let resumed = await store.resumeData(jobID: job.id)
+        XCTAssertNil(resumed)
     }
 
     func testEmptyResumeData_ReadsBackEmptyWithoutCrashing() async throws {
@@ -100,14 +106,16 @@ final class DownloadResumeTests: XCTestCase {
         let job = HAoTestSupport.downloadJob(trackID: 6)
         try await store.saveResumeData(Data("v1".utf8), jobID: job.id)
         try await store.saveResumeData(Data("v2".utf8), jobID: job.id)
-        XCTAssertEqual(await store.resumeData(jobID: job.id), Data("v2".utf8))
+        let resumed = await store.resumeData(jobID: job.id)
+        XCTAssertEqual(resumed, Data("v2".utf8))
         XCTAssertEqual(try resumeFileNames(in: dir).count, 1, "Overwrite must not leave two files")
     }
 
     func testResumeDataForUnknownJob_ReturnsNil() async {
         let (store, dir) = makeStore()
         defer { HAoTestSupport.remove(dir) }
-        XCTAssertNil(await store.resumeData(jobID: UUID()),
+        let resumedUnknown = await store.resumeData(jobID: UUID())
+        XCTAssertNil(resumedUnknown,
                      "A job that never saved resume data has none")
     }
 

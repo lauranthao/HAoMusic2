@@ -83,18 +83,19 @@ final class AccountSwitchTests: XCTestCase {
         // Switch to account B. An unscoped lookup now follows the new
         // account (the realistic player path) and must miss.
         cache.setCurrentScope(accountScope: "netease:222", provider: "netease")
-        XCTAssertNil(try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true),
+        let entry = try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true)
+        XCTAssertNil(entry,
                      "B must not see A's cached audio through the current-scope lookup")
-        XCTAssertNil(try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true,
-                                           accountScope: "netease:222", provider: "netease"))
+        let entry2 = try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true, accountScope: "netease:222", provider: "netease")
+        XCTAssertNil(entry2)
         // A's copy is still there under its own scope — scoped, not deleted.
-        XCTAssertNotNil(try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true,
-                                              accountScope: "netease:111", provider: "netease"))
-        XCTAssertEqual(try await cache.cachedTrackIDs(allowsUnblock: true,
-                                                      accountScope: "netease:222", provider: "netease"),
+        let entry3 = try await cache.entry(for: 901, requestedQuality: "flac", allowsUnblock: true, accountScope: "netease:111", provider: "netease")
+        XCTAssertNotNil(entry3)
+        let trackIDs = try await cache.cachedTrackIDs(allowsUnblock: true, accountScope: "netease:222", provider: "netease")
+        XCTAssertEqual(trackIDs,
                        Set<Int>())
-        XCTAssertEqual(try await cache.cachedTrackIDs(allowsUnblock: true,
-                                                      accountScope: "netease:111", provider: "netease"),
+        let trackIDs2 = try await cache.cachedTrackIDs(allowsUnblock: true, accountScope: "netease:111", provider: "netease")
+        XCTAssertEqual(trackIDs2,
                        Set([901]))
     }
 
@@ -118,11 +119,11 @@ final class AccountSwitchTests: XCTestCase {
             XCTFail("Expected deferredDiscard after an account switch, got \(result)")
             throw TestFailure.unexpectedCommitResult
         }
-        XCTAssertNil(try await cache.entry(for: 902, requestedQuality: "flac", allowsUnblock: true,
-                                           accountScope: "netease:111", provider: "netease"),
+        let entry = try await cache.entry(for: 902, requestedQuality: "flac", allowsUnblock: true, accountScope: "netease:111", provider: "netease")
+        XCTAssertNil(entry,
                      "The discarded write must not be readable under the old account either")
-        XCTAssertNil(try await cache.entry(for: 902, requestedQuality: "flac", allowsUnblock: true,
-                                           accountScope: "netease:222", provider: "netease"))
+        let entry2 = try await cache.entry(for: 902, requestedQuality: "flac", allowsUnblock: true, accountScope: "netease:222", provider: "netease")
+        XCTAssertNil(entry2)
         let jsons = try FileManager.default.contentsOfDirectory(at: cache.directory,
                                                                 includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
@@ -139,12 +140,16 @@ final class AccountSwitchTests: XCTestCase {
         let jobB = HAoTestSupport.downloadJob(trackID: 55, scope: "netease:222")
         XCTAssertNotEqual(jobA.id, jobB.id, "Test setup: jobs for two accounts have distinct ids")
         try await store.saveResumeData(Data("blob-a".utf8), jobID: jobA.id)
-        XCTAssertEqual(await store.resumeData(jobID: jobA.id), Data("blob-a".utf8))
-        XCTAssertNil(await store.resumeData(jobID: jobB.id),
+        let resumedA = await store.resumeData(jobID: jobA.id)
+        XCTAssertEqual(resumedA, Data("blob-a".utf8))
+        let resumedB = await store.resumeData(jobID: jobB.id)
+        XCTAssertNil(resumedB,
                      "B must not read A's resume data for the same track")
         try await store.saveResumeData(Data("blob-b".utf8), jobID: jobB.id)
-        XCTAssertEqual(await store.resumeData(jobID: jobA.id), Data("blob-a".utf8))
-        XCTAssertEqual(await store.resumeData(jobID: jobB.id), Data("blob-b".utf8))
+        let resumedA2 = await store.resumeData(jobID: jobA.id)
+        XCTAssertEqual(resumedA2, Data("blob-a".utf8))
+        let resumedB2 = await store.resumeData(jobID: jobB.id)
+        XCTAssertEqual(resumedB2, Data("blob-b".utf8))
     }
 
     // MARK: - QQ collection credential short-circuit (F-13)
