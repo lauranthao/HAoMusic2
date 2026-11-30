@@ -32,6 +32,13 @@ final class NowPlayingManager {
         return .default()
     }
 
+    /// The center metadata is actually published to. Exposed for tests only:
+    /// the test host launches the app, PlayerService attaches with a real
+    /// AVPlayer, so a session exists and `.default()` is not where the
+    /// metadata lands — a test reading `.default()` would always see
+    /// stopped / nil. No behaviour change.
+    var publishedInfoCenter: MPNowPlayingInfoCenter { infoCenter }
+
     /// Where remote commands are registered. The session owns its own
     /// command center; registering on `.shared()` would leave those commands
     /// outside the session.

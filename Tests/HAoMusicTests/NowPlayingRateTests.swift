@@ -12,8 +12,13 @@ import XCTest
 /// Bitrise plan in the coordinator's report). No audio is ever played here:
 /// the tests only call the real `updateMetadata(for:duration:playbackRate:)`
 /// / `updateElapsed(_:rate:)` on the real `NowPlayingManager.shared` and
-/// read back the real system `MPNowPlayingInfoCenter.default()` — the same
-/// surface the lock screen and Control Center read.
+/// read back the center the manager actually publishes to
+/// (`publishedInfoCenter`) — the same surface the lock screen and Control
+/// Center read. NOTE: do NOT read `MPNowPlayingInfoCenter.default()` here:
+/// the test host launches the app, PlayerService attaches with a real
+/// AVPlayer, so a session exists and the manager publishes to the
+/// session's own center, not the default one (primary #19: all 5 tests
+/// failed reading `.default()` — state stopped, rate and title nil).
 ///
 /// The track is built with `Track(localID:...)`, whose album has no cover
 /// URL, so `updateMetadata` returns after publishing (no artwork fetch,
@@ -25,7 +30,7 @@ final class NowPlayingRateTests: XCTestCase {
         Track(localID: -999, name: "测试歌曲", artist: "测试歌手", album: "测试专辑", durationMS: 200_000)
     }
 
-    private var infoCenter: MPNowPlayingInfoCenter { .default() }
+    private var infoCenter: MPNowPlayingInfoCenter { NowPlayingManager.shared.publishedInfoCenter }
 
     override func setUp() {
         super.setUp()
