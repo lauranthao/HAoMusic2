@@ -132,6 +132,10 @@ final class CachingAudioResourceLoader: NSObject {
     private var cacheCommitStarted = false
     private var cacheLeaseID: UUID?
     private var cachingDisabled = false
+    /// `fileHandleClosed` is read and written on `delegateQueue` only
+    /// (03-F13). `deinit` never touches it or the file handle directly:
+    /// closing a handle from the deallocating thread could race a
+    /// `seek`/`write` already queued on `delegateQueue`.
     private var fileHandleClosed = false
     private var redirectsToRemoteAsset = false
     private var cancelled = false
@@ -252,22 +256,42 @@ final class CachingAudioResourceLoader: NSObject {
     }
 
     deinit {
+        // 03-F13: `deinit` runs on whatever thread drops the last
+        // reference, while all file-handle traffic is serialized on
+        // `delegateQueue`. Closing the handle here could race a
+        // `seek`/`write` already queued there, and the old fire-and-
+        // forget `Task { discard }` did not wait for `cancel()`'s
+        // delegate-queue work either. So `deinit` only invalidates the
+        // session and enqueues the rest: the operation captures the
+        // values (handle, write session, lease), never `self`.
+        // `cancelOnDelegateQueue()` already does the same close/discard
+        // idempotent (`discard`/`release` tolerate an absent session or
+        // lease, a second close is swallowed), so whichever runs second
+        // is a harmless no-op. The operation deliberately does not
+        // capture `delegateQueue` itself: a queue stays alive until its
+        // pending operations drain, and capturing it would only add a
+        // retain cycle to reason about.
         session.invalidateAndCancel()
-        if !fileHandleClosed, let fileHandle {
-            do {
-                try fileHandle.close()
-            } catch {
-                print("Audio cache could not close its temporary file: \(error)")
+        let fileHandle = self.fileHandle
+        let writeSession = self.writeSession
+        let cacheLeaseID = self.cacheLeaseID
+        let cache = self.cache
+        let shouldDiscard = !cacheCommitStarted && !cachingDisabled && writeSession != nil
+        delegateQueue.addOperation {
+            if let fileHandle { try? fileHandle.close() }
+            if let cacheLeaseID {
+                Task {
+                    do { try await cache.release(cacheLeaseID) } catch {
+                        print("Audio cache could not release its resource-loader lease: \(error)")
+                    }
+                }
             }
-        }
-        releaseCacheLease()
-        guard !cacheCommitStarted, !cachingDisabled, let writeSession else { return }
-        let cache = cache
-        Task {
-            do {
-                try await cache.discard(writeSession)
-            } catch {
-                print("Audio cache could not discard its temporary file: \(error)")
+            if shouldDiscard, let writeSession {
+                Task {
+                    do { try await cache.discard(writeSession) } catch {
+                        print("Audio cache could not discard its temporary file: \(error)")
+                    }
+                }
             }
         }
     }
@@ -446,6 +470,18 @@ final class CachingAudioResourceLoader: NSObject {
                 finish(pending)
             }
         } catch {
+            // 03-F20: `commitAndRetain` now deletes the `.part` file
+            // itself on a discarded commit, so a seek that arrives after
+            // the commit but before the switch to direct streaming finds
+            // no partial file to read. That is not a playback failure —
+            // the bytes are still fetchable — so serve this request
+            // direct instead of failing it. Any other read failure
+            // still fails the request as before.
+            if cacheCommitStarted, let range = pending.range,
+               pending.deliveredOffset < range.upperBound {
+                startDirectNetworkRequest(for: pending, id: ObjectIdentifier(pending.loadingRequest))
+                return
+            }
             fail(pending, with: error)
         }
     }

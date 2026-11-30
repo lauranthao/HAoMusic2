@@ -8,11 +8,20 @@ actor ImageCache {
     static let shared = ImageCache()
     typealias CachedImageHandler = @MainActor @Sendable (PlatformImage) -> Void
 
+    /// 03-F11: the disk tier used to grow without bound — only the memory
+    /// `NSCache` had a limit. Same shape as `AudioCache.enforce()`: a
+    /// capacity plus least-recently-used eviction by mtime. 500 MB matches
+    /// the audio cache default; covers are small, so this is generous and
+    /// only bites after long accumulation.
+    static let defaultMaximumDiskBytes: Int64 = 500 * 1_000_000
+
     private nonisolated(unsafe) let memory = NSCache<NSString, PlatformImage>()
     nonisolated let directory: URL
     private let session: URLSession
     private let offlineArtwork: @Sendable (URL) async -> Data?
     private var generation: UInt64 = 0
+    /// 0 means unlimited, like `EngineAudioCache.limitBytes`.
+    private var maximumDiskBytes: Int64
     private struct Request {
         let generation: UInt64
         let task: Task<PlatformImage?, Never>
@@ -20,9 +29,11 @@ actor ImageCache {
     private var inflight: [String: Request] = [:]
 
     init(directory: URL = HAoPaths.imageCache, session: URLSession = .shared,
+         maximumDiskBytes: Int64 = ImageCache.defaultMaximumDiskBytes,
          offlineArtwork: @escaping @Sendable (URL) async -> Data? = { await ImageCache.loadOfflineArtwork(for: $0) }) {
         self.directory = directory
         self.session = session
+        self.maximumDiskBytes = max(0, maximumDiskBytes)
         self.offlineArtwork = offlineArtwork
         #if os(macOS)
         // Small decoded covers for a large playlist can fit within the byte
@@ -76,7 +87,13 @@ actor ImageCache {
             guard let (data, response) = try? await session.data(from: url.imageSourceURL),
                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
                   let image = Self.decode(data, for: url) else { return nil }
-            if generation == requestGeneration { try? data.write(to: fileURL, options: .atomic) }
+            if generation == requestGeneration {
+                try? data.write(to: fileURL, options: .atomic)
+                // 03-F11: evict oldest-first right after a write, on this
+                // actor — never on the main thread, and never a full
+                // rescan per read (`usage()` stays a pure measurement).
+                await enforceDiskLimit()
+            }
             return image
         }
         inflight[key] = Request(generation: requestGeneration, task: task)
@@ -182,6 +199,31 @@ actor ImageCache {
             total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }
         return CacheUsage(bytes: bytes)
+    }
+
+    /// Deletes least-recently-used disk images (by mtime) until usage fits
+    /// `maximumDiskBytes`. Runs on this actor, only after a write lands;
+    /// a read never triggers a directory scan. Files being written right
+    /// now are the newest by mtime, so eviction naturally spares them.
+    private func enforceDiskLimit() {
+        guard maximumDiskBytes > 0 else { return }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: Array(keys)) else { return }
+        var entries: [(url: URL, size: Int64, modified: Date)] = []
+        var total: Int64 = 0
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true else { continue }
+            let size = Int64(values.fileSize ?? 0)
+            entries.append((url, size, values.contentModificationDate ?? .distantPast))
+            total += size
+        }
+        guard total > maximumDiskBytes else { return }
+        for entry in entries.sorted(by: { $0.modified < $1.modified }) {
+            guard total > maximumDiskBytes else { break }
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil { total -= entry.size }
+        }
     }
 
     /// Existing views may finish loading their image, but requests started

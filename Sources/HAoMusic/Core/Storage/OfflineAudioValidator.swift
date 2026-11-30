@@ -34,8 +34,27 @@ enum OfflineAudioValidator {
                 frames += Int64(buffer.frameLength)
             }
             let duration = Double(frames) / audio.processingFormat.sampleRate
-            guard frames > 0, abs(duration - descriptor.duration) <= max(2, descriptor.duration * 0.03) else {
-                throw OfflineAudioError.invalidAudio
+            // Size, a full MD5 and a full decode have already passed at
+            // this point; the descriptor duration is only a probe value
+            // from the source (QQ/unlock estimates, VBR MP3s), and it is
+            // the least trustworthy of the four checks. A mismatch must
+            // not condemn a file the other three checks prove is the
+            // expected audio, or the download fails forever on every
+            // retry with the same probe value. With a trustworthy
+            // checksum the mismatch is logged and the file is accepted;
+            // with only a provisional (URL-hash) checksum the duration
+            // is still evidence, so it is kept — but under a wider
+            // probe-error band (5s / 10%) instead of the strict one.
+            guard frames > 0 else { throw OfflineAudioError.invalidAudio }
+            let mismatch = abs(duration - descriptor.duration)
+            let strictTolerance = max(2, descriptor.duration * 0.03)
+            if mismatch > strictTolerance {
+                if descriptor.identity.md5Provisional,
+                   mismatch > max(5, descriptor.duration * 0.10) {
+                    throw OfflineAudioError.invalidAudio
+                }
+                NSLog("OfflineAudioValidator: accepting file despite duration mismatch (descriptor %.2fs, decoded %.2fs, provisional=%@)",
+                      descriptor.duration, duration, descriptor.identity.md5Provisional ? "yes" : "no")
             }
         } catch { throw OfflineAudioError.invalidAudio }
         return checksum

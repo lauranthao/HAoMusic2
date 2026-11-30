@@ -1650,7 +1650,15 @@ extension PlatformMusicAPI {
         if item.id == QQMusicAPI.qqLikedPlaylistID, !adding, let song = songs.first, songs.count == 1, let mid = song.qqMid {
             try await QQMusicAPI.shared.like(songID: song.id, songmid: mid, liked: false)
         } else {
-            try await QQMusicAPI.shared.updatePlaylistTracks(tid: item.id, songIDs: songs.map(\.id), adding: adding)
+            // song.id == 0 的歌只有 mid：先查详情取 remoteID 再写，与点喜欢
+            // 走同一条核对；没有 mid 也没有 songid 的歌才报 missingTrack。
+            var resolvedIDs: [Int] = []
+            for song in songs {
+                if song.id > 0 { resolvedIDs.append(song.id) }
+                else if let mid = song.qqMid { resolvedIDs.append(try await QQMusicAPI.shared.remoteSongID(songmid: mid)) }
+                else { throw MusicProviderError.missingTrack }
+            }
+            try await QQMusicAPI.shared.updatePlaylistTracks(tid: item.id, songIDs: resolvedIDs, adding: adding)
         }
         try MusicProviderContext.shared.check(ticket)
     }

@@ -77,26 +77,61 @@ enum AudioSourceTrackMatcher {
             .trimmingCharacters(in: .whitespaces)
     }
 
+    /// The match must be the same recording, not just the same title:
+    /// title (normalised) + first artist, and the length within 5 seconds
+    /// when both sides know it. When either side has no length, only a
+    /// title + artist + album triple match counts — a length-less hit on
+    /// title and artist alone is too easy to get wrong, and the probe
+    /// cannot tell one recording from another.
     static func matches(
         track: Track,
         title: String,
         artist: String,
+        album: String,
         durationMS: Int
     ) -> Bool {
-        guard track.durationMS > 0,
-              durationMS > 0,
-              abs(durationMS - track.durationMS) <= 5_000,
-              normalized(title) == normalized(track.name),
+        guard normalized(title) == normalized(track.name),
               !hasVersionConflict(original: track.name, candidate: title)
         else { return false }
 
         let expectedArtist = normalized(track.artists.first?.name ?? "")
         guard !expectedArtist.isEmpty else { return false }
-        return artistNames(in: artist).contains(expectedArtist)
+        guard artistNames(in: artist).contains(expectedArtist) else { return false }
+
+        if track.durationMS > 0, durationMS > 0 {
+            return abs(durationMS - track.durationMS) <= 5_000
+        }
+        let expectedAlbum = normalized(track.album.name)
+        guard !expectedAlbum.isEmpty else { return false }
+        return normalized(album) == expectedAlbum
+    }
+
+    /// Of several search hits, the matching one whose length is closest to
+    /// the track wins, instead of the first hit in the script's search
+    /// order; a length-unknown match (triple-consistent only) ranks after
+    /// every timed hit. Returns nil when nothing matches.
+    static func bestMatch<Candidate>(
+        track: Track,
+        candidates: [Candidate],
+        title: (Candidate) -> String,
+        artist: (Candidate) -> String,
+        album: (Candidate) -> String,
+        durationMS: (Candidate) -> Int
+    ) -> Candidate? {
+        candidates
+            .filter { matches(track: track, title: title($0), artist: artist($0), album: album($0), durationMS: durationMS($0)) }
+            .min { durationGap(track: track, durationMS: durationMS($0)) < durationGap(track: track, durationMS: durationMS($1)) }
+    }
+
+    /// Length gap in milliseconds for ranking; unknown length ranks last.
+    private static func durationGap(track: Track, durationMS: Int) -> Int {
+        guard track.durationMS > 0, durationMS > 0 else { return .max }
+        return abs(durationMS - track.durationMS)
     }
 
     private static let versionMarkers = [
-        "live", "remix", "伴奏", "dj", "cover", "翻唱", "instrumental", "karaoke"
+        "live", "remix", "伴奏", "dj", "cover", "翻唱", "instrumental", "karaoke",
+        "remaster", "重制", "explicit", "clean", "原版", "demo"
     ]
 
     private static func hasVersionConflict(original: String, candidate: String) -> Bool {

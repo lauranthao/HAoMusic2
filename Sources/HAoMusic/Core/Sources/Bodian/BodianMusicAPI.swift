@@ -499,8 +499,10 @@ final class BodianMusicAPI {
     }
 
     func setLiked(musicID: String, liked: Bool) async throws {
+        // favoritesPlaylist() 会话失效时直接抛 authRequired；只有响应里
+        // 缺 id（或解析不出歌单）才到这里，报响应异常，不再报“未找到”。
         guard let favorites = try await favoritesPlaylist(), let id = favorites.bodian?.playlistID else {
-            throw ProviderRequestError.unknown("未找到波点音乐「我喜欢」歌单，请刷新音乐库后重试")
+            throw BodianError.invalidResponse
         }
         try await updatePlaylist(id, musicIDs: [musicID], remove: !liked)
     }
@@ -543,10 +545,13 @@ final class BodianMusicAPI {
         let freeSign = String((reference.freeSign ?? "").prefix(4096))
         let right = try await call("/api/play/music/v2/checkRight", params: [("musicId", id), ("freeSign", freeSign)],
                                    signed: true)["data"] as? [String: Any]
-        switch Self.int(right?["status"]) {
+        // right 为 nil 是响应缺 data（格式异常），不是服务端明确拒绝：
+        // 只有 status 明确为 7 时才报无播放权限。
+        guard let right else { throw BodianError.invalidResponse }
+        switch Self.int(right["status"]) {
         case 3?: throw BodianError.previewOnly
         case 7?: throw isLoggedIn ? BodianError.notPlayable : BodianError.authRequired
-        case nil: throw isLoggedIn ? BodianError.notPlayable : BodianError.authRequired
+        case nil: throw BodianError.invalidResponse
         default: break
         }
         let requested = Self.format(for: quality)

@@ -218,7 +218,15 @@ final class DownloadManager: ObservableObject {
             let receipts = try transport.completedDownloads()
             let receiptTokens = Set(receipts.map(\.token))
             let validTokens = Set(catalog.jobs.filter { $0.accountScope == accountScope && !$0.owners.isEmpty }.compactMap(\.token))
+            // Cancelling a stale attempt token makes URLSession deliver its
+            // resume data through didCompleteWithError; handle(.failed)
+            // banks that data by job id (token prefix) instead of dropping
+            // the event, so a kill mid-download resumes instead of
+            // restarting from zero.
             for token in existing.subtracting(validTokens) { transport.cancel(token: token) }
+            // A crash between moving a finished file into the inbox and
+            // writing its receipt leaves audio nobody claims; sweep it.
+            await cleanupInboxOrphans(receiptTokens: receiptTokens)
             for i in catalog.jobs.indices {
                 guard !catalog.jobs[i].owners.isEmpty, catalog.jobs[i].status != .complete else { continue }
                 let job = catalog.jobs[i]
@@ -734,7 +742,8 @@ final class DownloadManager: ObservableObject {
             publish()
             try? await persist()
         case let .finished(receipt):
-            guard let i = index(token: receipt.token), catalog.jobs[i].accountScope == accountScope,
+            guard let i = index(token: receipt.token) ?? index(jobIDFromToken: receipt.token),
+                  catalog.jobs[i].accountScope == accountScope,
                   !catalog.jobs[i].owners.isEmpty, let descriptor = catalog.jobs[i].descriptor else {
                 transport.acknowledge(receipt)
                 return
@@ -772,7 +781,23 @@ final class DownloadManager: ObservableObject {
             transport.acknowledge(receipt)
             await store.releaseDownloadReservation(token: receipt.token)
         case let .failed(token, domain, code, resumeData):
-            guard let i = index(token: token), ![.complete, .paused, .cancelled].contains(catalog.jobs[i].status) else { return }
+            guard let i = index(token: token) else {
+                // No job carries this exact attempt token any more: the
+                // task belonged to a previous launch (killed app) or to a
+                // pause, whose attempt stamp has since moved on. The token
+                // is "<jobID>.<attempt>", so the job is still identifiable
+                // by its first half — bank the resume data under that job
+                // instead of dropping the event, or the breakpoint is lost
+                // and the song restarts from zero. Nothing else happens
+                // here: no retry, no status change for a job this event
+                // does not own.
+                if let resumeData, let j = index(jobIDFromToken: token),
+                   catalog.jobs[j].status != .complete {
+                    try? await persistence.saveResumeData(resumeData, jobID: catalog.jobs[j].id)
+                }
+                return
+            }
+            guard ![.complete, .paused, .cancelled].contains(catalog.jobs[i].status) else { return }
             let job = catalog.jobs[i]
             transport.cancel(token: token)
             await store.releaseDownloadReservation(token: token)
@@ -1075,10 +1100,54 @@ final class DownloadManager: ObservableObject {
     }
     private func index(_ id: UUID) -> Int? { catalog.jobs.firstIndex { $0.id == id } }
     private func index(token: String) -> Int? { catalog.jobs.firstIndex { $0.token == token } }
+    /// Finds a job by the job-id half of a "<jobID>.<attempt>" token, for
+    /// events whose attempt stamp has moved on since the task was created
+    /// (killed app, pause). Only used as a fallback when the exact token
+    /// no longer matches; callers still apply their own status guards.
+    private func index(jobIDFromToken token: String) -> Int? {
+        guard DownloadSessionDelegate.validToken(token),
+              let jobID = UUID(uuidString: String(token.split(separator: ".").first ?? "")) else { return nil }
+        return index(jobID)
+    }
+    /// Deletes inbox audio with no (valid) receipt: a crash between moving
+    /// the finished file in and writing its `<token>.json` receipt leaves
+    /// an orphan nobody claims, and `OfflineStore.removeOrphans` never
+    /// sweeps the inbox. Only files older than an hour are removed, so a
+    /// transfer whose delegate is still writing its receipt is never
+    /// touched; a corrupt receipt is dropped together with its audio and
+    /// the job re-queues on the normal path.
+    private func cleanupInboxOrphans(receiptTokens: Set<String>) async {
+        let inbox = transport.inbox
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: inbox, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+        let cutoff = Date().addingTimeInterval(-3600)
+        for url in urls where url.pathExtension == "audio" {
+            let token = url.deletingPathExtension().lastPathComponent
+            guard !receiptTokens.contains(token) else { continue }
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            guard modified < cutoff else { continue }
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: inbox.appendingPathComponent("\(token).json"))
+            NSLog("DownloadManager: removed orphan inbox audio \(url.lastPathComponent)")
+        }
+    }
+    /// Rank for the one job a track row shows when several qualities of the
+    /// same track have jobs: the transfer actually running wins over a
+    /// merely queued or failed one; ties keep newest first.
+    private static func jobRank(_ job: DownloadJob) -> Int {
+        if job.status.isWorking { return 0 }
+        if job.status == .queued || job.status == .waitingNetwork { return 1 }
+        return 2
+    }
     private func publish() {
         jobs = catalog.jobs.filter { $0.accountScope == accountScope }.sorted { $0.createdAt > $1.createdAt }
-        jobsByTrackID = Dictionary(jobs.filter { !$0.owners.isEmpty }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
-        pendingJobsByTrackID = Dictionary(jobs.filter { !$0.owners.isEmpty && $0.status != .complete }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ranked = jobs.sorted {
+            let a = Self.jobRank($0), b = Self.jobRank($1)
+            if a != b { return a < b }
+            return $0.createdAt > $1.createdAt
+        }
+        jobsByTrackID = Dictionary(ranked.filter { !$0.owners.isEmpty }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
+        pendingJobsByTrackID = Dictionary(ranked.filter { !$0.owners.isEmpty && $0.status != .complete }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
         rebuildDownloadIndex()
         collections = catalog.collections.filter { $0.accountScope == accountScope }
     }

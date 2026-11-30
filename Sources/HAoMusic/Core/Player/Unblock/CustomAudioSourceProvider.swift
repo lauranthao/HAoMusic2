@@ -17,6 +17,12 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
 
     private static let probeTimeout: TimeInterval = 6
 
+    /// One script's own budget inside the 25-second source budget: a slow
+    /// script at the head of the list must not starve the scripts after
+    /// it. The outer 25-second cap in `UnblockService.attempt` still
+    /// bounds the total.
+    private static let perScriptTimeout: TimeInterval = 8
+
     /// What went wrong, per script: the first platform tried is the track's own
     /// (or the closest to it), so its answer says the most.
     struct Failure: LocalizedError {
@@ -88,7 +94,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         }
     }
 
-    private func resolve(track: Track, musicInfo: (String) async throws -> [String: Any]?) async throws -> ResolvedAudioSource? {
+    private func resolve(track: Track, musicInfo: @escaping (String) async throws -> [String: Any]?) async throws -> ResolvedAudioSource? {
         let store = await CustomSourceStore.shared
         var failure = Failure(reasons: [])
         // The first definite "no stream" answer, kept only when every
@@ -100,11 +106,18 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         for source in await store.enabledSources {
             do {
                 let (runtime, capabilities) = try await store.runtime(for: source.id)
-                if let resolved = try await Self.resolveOneScript(
-                    runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo
-                ) {
-                    return resolved
+                // Each script gets its own small budget: a slow script at
+                // the head of the list must not eat the whole 25-second
+                // source budget and starve the scripts after it. A script
+                // that times out counts as an ordinary error for that
+                // script only — it is not remembered, and the next script
+                // still gets its turn.
+                let resolved = try await UnblockService.withTimeout(Self.perScriptTimeout) {
+                    try await Self.resolveOneScript(
+                        runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo
+                    )
                 }
+                if let resolved { return resolved }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -425,11 +438,10 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     private static func searchKugouMatch(track: Track) async throws -> (hash: String, albumID: String)? {
         let found = try await KugouMusicAPI.shared.searchSongs(
             keyword: AudioSourceTrackMatcher.keyword(for: track), limit: 10)
-        guard let match = found.first(where: {
-            guard let hash = $0.kugouHash, !hash.isEmpty else { return false }
-            return AudioSourceTrackMatcher.matches(track: track, title: $0.name, artist: $0.artists,
-                                                   durationMS: Int($0.duration * 1000))
-        }), let hash = match.kugouHash, !hash.isEmpty else { return nil }
+        guard let match = AudioSourceTrackMatcher.bestMatch(track: track,
+                candidates: found.filter { $0.kugouHash?.isEmpty == false },
+                title: \.name, artist: \.artists, album: \.album, durationMS: { Int($0.duration * 1000) }),
+              let hash = match.kugouHash, !hash.isEmpty else { return nil }
         let albumID = match.kugouAlbumAudioId ?? ""
         await UnblockMatchCache.shared.store(.kugou(hash: hash, albumID: albumID), for: .custom, trackID: track.id)
         return (hash, albumID)
@@ -439,22 +451,20 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         // 只查网易：分发的 search 在非网易下会返回别家结果，不能当网易 id 用。
         let results = try await MusicAPI.searchNetease(
             AudioSourceTrackMatcher.keyword(for: track), type: .songs, limit: 10, offset: 0)
-        guard let found = results.songs?.first(where: {
-            AudioSourceTrackMatcher.matches(track: track, title: $0.name,
-                                            artist: $0.artists.map(\.name).joined(separator: "/"),
-                                            durationMS: $0.durationMS)
-        }) else { return nil }
+        guard let found = AudioSourceTrackMatcher.bestMatch(track: track,
+                candidates: results.songs ?? [],
+                title: \.name, artist: { $0.artists.map(\.name).joined(separator: "/") },
+                album: { $0.album.name }, durationMS: \.durationMS) else { return nil }
         await UnblockMatchCache.shared.store(.netease(id: found.id), for: .custom, trackID: track.id)
         return found.id
     }
 
     private static func searchQQMatch(_ track: Track) async throws -> (mid: String, mediaMid: String?, songID: Int)? {
         let found = try await QQMusicAPI.shared.searchSongs(keyword: AudioSourceTrackMatcher.keyword(for: track), limit: 10)
-        guard let match = found.first(where: {
-            guard let mid = $0.qqMid, !mid.isEmpty else { return false }
-            return AudioSourceTrackMatcher.matches(track: track, title: $0.name, artist: $0.artists,
-                                                   durationMS: Int($0.duration * 1000))
-        }), let mid = match.qqMid, !mid.isEmpty else { return nil }
+        guard let match = AudioSourceTrackMatcher.bestMatch(track: track,
+                candidates: found.filter { $0.qqMid?.isEmpty == false },
+                title: \.name, artist: \.artists, album: \.album, durationMS: { Int($0.duration * 1000) }),
+              let mid = match.qqMid, !mid.isEmpty else { return nil }
         await UnblockMatchCache.shared.store(.qq(mid: mid, mediaMid: match.qqMediaMid), for: .custom, trackID: track.id)
         return (mid, match.qqMediaMid, match.id)
     }

@@ -1189,10 +1189,13 @@ final class KugouMusicAPI {
     }
 
     /// 歌单里删歌：先按 hash/专辑音频 id 找到歌单内 `fileid` 再删。
+    /// 找不到的歌按“已不在列表”跳过不删：删歌是幂等的，重复删同一首歌
+    /// 不应报错；全部都不在列表时直接返回，不发删歌请求。
     func deleteSongs(listID: Int, songs: [ProviderSong]) async throws {
         try await preparePlaylistDevice()
         guard !songs.isEmpty else { return }
-        let fileIDs = try Self.playlistFileIDs(rows: try await cloudPlaylistRows(listID: listID), songs: songs)
+        let fileIDs = Self.playlistFileIDs(rows: try await cloudPlaylistRows(listID: listID), songs: songs)
+        guard !fileIDs.isEmpty else { return }
         let auth = playlistIdentity
         let json = try await cloudlistRequest("/v4/delete_songs", params: [:],
             data: ["listid": listID, "userid": Int(auth.userId) ?? 0, "token": auth.token, "type": 0, "list_ver": 0,
@@ -1201,7 +1204,10 @@ final class KugouMusicAPI {
     }
 
     static func playlistSongResource(_ song: ProviderSong) throws -> [String: Any] {
-        guard song.source == .kugou, let hash = song.kugouHash, !hash.isEmpty else {
+        guard song.source == .kugou else { throw MusicProviderError.missingTrack }
+        let hash = song.kugouHash ?? ""
+        // hash 为空但有 album_audio_id 的歌仍可加：用 album_audio_id 定位。
+        guard !hash.isEmpty || !(song.kugouAlbumAudioId ?? "").isEmpty else {
             throw MusicProviderError.missingTrack
         }
         return ["number": 1, "name": song.artists.isEmpty ? song.name : "\(song.artists) - \(song.name)",
@@ -1211,8 +1217,10 @@ final class KugouMusicAPI {
     }
 
     /// 把要删的歌对应到歌单内 `fileid`（删歌接口只认这个编号）。
-    static func playlistFileIDs(rows: [[String: Any]], songs: [ProviderSong]) throws -> [Int] {
-        try songs.map { song in
+    /// 行里按 mixsongid/album_audio_id 再按 hash 全量比对；比对不上
+    /// 的歌直接跳过（已不在列表），不抛错。
+    static func playlistFileIDs(rows: [[String: Any]], songs: [ProviderSong]) -> [Int] {
+        songs.compactMap { song in
             let hash = (song.kugouHash ?? "").lowercased()
             let mixIDs = Set([song.kugouMixSongID, song.kugouAlbumAudioId].compactMap { $0 }.filter { !$0.isEmpty && $0 != "0" })
             let row = rows.first { row in
@@ -1222,8 +1230,7 @@ final class KugouMusicAPI {
                 return !hash.isEmpty && rowHash == hash
             }
             let fileID = int(row?["fileid"] ?? row?["file_id"] ?? row?["FileId"])
-            guard fileID > 0 else { throw ProviderRequestError.unknown("未在歌单中找到这首歌，请刷新后重试") }
-            return fileID
+            return fileID > 0 ? fileID : nil
         }
     }
 
@@ -1427,6 +1434,9 @@ final class KugouMusicAPI {
     /// 每条通道的拒绝原因都记进 refusal（第一次为准），取消异常继续上抛。
     private func resolveSongURL(hashes: [String], albumAudioId: String?, albumId: String?, quality: ProviderAudioQuality, refusal: inout Error?) async throws -> SongURLResult? {
         let auth = KugouMusicAuth.shared
+        // tracker/网页通道的空地址同样按业务码分类时用的登录状态，与
+        // upstreamSongURLOnce 里从凭证取的 signedIn 同义。
+        let signedIn = !auth.token.isEmpty
         let vipTypes = Self.vipTypeCandidates(auth.vipType)
         let ranks = ProviderAudioQuality.allCases
         let requestedRank = ranks.firstIndex(of: quality) ?? 0
@@ -1459,6 +1469,8 @@ final class KugouMusicAPI {
                     let result = try await songURLOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId, vipType: vipType)
                     if let url = result.url, !url.isEmpty {
                         if consider(SongURLResult(url: url, quality: result.quality)) { return best }
+                    } else {
+                        Self.classifyEmptyChannel(status: result.status, code: result.code, signedIn: signedIn, refusal: &refusal)
                     }
                 } catch {
                     if error is CancellationError { throw error }
@@ -1469,6 +1481,8 @@ final class KugouMusicAPI {
                 let web = try await songURLWebOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId)
                 if let url = web.url, !url.isEmpty {
                     if consider(SongURLResult(url: url, quality: web.quality)) { return best }
+                } else {
+                    Self.classifyEmptyChannel(status: web.status, code: web.code, signedIn: signedIn, refusal: &refusal)
                 }
             } catch {
                 if error is CancellationError { throw error }
@@ -1532,6 +1546,15 @@ final class KugouMusicAPI {
         case "flac", "lossless", "sq": return .lossless
         default: return nil
         }
+    }
+
+    /// tracker/网页通道返回空地址时，同样用 `KugouPlaybackError.from` 把
+    /// status/code 记进 refusal（第一次为准，first-wins 语义不变）。
+    /// HTTP 未达（code -1）或 JSON 解析失败（code -2）不带业务信息，
+    /// 不占 refusal 的位置，留给更有解释力的通道。
+    private static func classifyEmptyChannel(status: Int, code: Int, signedIn: Bool, refusal: inout Error?) {
+        guard refusal == nil, code > 0 || status != 0 else { return }
+        refusal = KugouPlaybackError.from(["status": status, "error_code": code], signedIn: signedIn)
     }
 
     /// 上游 v5/url 取地址：不依赖网页播放地址。已登录用 3116 概念版

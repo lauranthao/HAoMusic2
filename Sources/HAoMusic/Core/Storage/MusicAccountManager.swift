@@ -236,7 +236,13 @@ final class MusicAccountManager: ObservableObject {
         return failedMembershipIDs.contains(item.id) && item.membership != nil ? title + "（待更新）" : title
     }
     func selectProvider(_ provider: MusicProvider) async throws {
-        guard !isSwitching, provider != AccountStore.shared.provider else { return }
+        // A second tap while a switch is still running used to vanish
+        // silently (01-F05): say so instead of leaving the list looking dead.
+        guard !isSwitching else {
+            ToastCenter.shared.show(String(localized: "正在切换平台，请稍候"))
+            return
+        }
+        guard provider != AccountStore.shared.provider else { return }
         if let saved = accounts.last(where: { $0.provider == provider }) { try await select(saved); return }
         try rememberCurrent()
         isSwitching = true
@@ -252,7 +258,11 @@ final class MusicAccountManager: ObservableObject {
     /// switched back to; only this device's local session for the platform is
     /// cleared, and nothing is revoked on the server.
     func browseAsGuest(_ provider: MusicProvider) async throws {
-        guard !isSwitching, !isBrowsingAsGuest(provider) else { return }
+        guard !isSwitching else {
+            ToastCenter.shared.show(String(localized: "正在切换，请稍候"))
+            return
+        }
+        guard !isBrowsingAsGuest(provider) else { return }
         try rememberCurrent()
         try preserveInactiveSession(of: provider)
         isSwitching = true
@@ -299,7 +309,11 @@ final class MusicAccountManager: ObservableObject {
     }
 
     func select(_ item: MusicAccount) async throws {
-        guard !isSwitching, item.id != currentID else { return }
+        guard !isSwitching else {
+            ToastCenter.shared.show(String(localized: "正在切换账号，请稍候"))
+            return
+        }
+        guard item.id != currentID else { return }
         try rememberCurrent()
         isSwitching = true
         defer { isSwitching = false }

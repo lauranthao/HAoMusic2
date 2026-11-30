@@ -802,6 +802,24 @@ struct IOSLibraryView: View {
                         recentShelf
                     }
 
+                    // 02-F-15: the last library load failed — say so in
+                    // the library content area (not on the login card) and
+                    // offer a retry instead of a silently empty list.
+                    // Cleared by the next successful load.
+                    if let libraryError = account.libraryErrorMessage {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                            Text(libraryError)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Button("刷新歌单列表") {
+                                Task { await account.refreshLibrary() }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    }
+
                     HStack {
                         SectionHeader(title: "创建的歌单") {
                             openDestination(.librarySection(.createdPlaylists))

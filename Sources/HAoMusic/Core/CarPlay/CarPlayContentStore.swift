@@ -90,16 +90,27 @@ final class CarPlayContentStore {
         if !force, Date().timeIntervalSince(recommendFetchedAt) < ttl, !recommendPlaylists.isEmpty { return }
 
         if loggedIn {
+            // 05-F17: the TTL is stamped only when at least one call
+            // succeeded. A failure keeps the previous list and leaves the
+            // timestamp alone, so the next reload retries instead of
+            // showing "暂无…" for 5 minutes. Partial success still counts:
+            // one good call is enough to refresh the tab.
             async let recommend = try? MusicAPI.recommendResource()
             async let personalized = try? MusicAPI.personalizedPlaylists(limit: 30)
-            let head = await recommend ?? []
-            let tail = await personalized ?? []
+            let head = await recommend
+            let tail = await personalized
+            guard head != nil || tail != nil else { return }
             var seen = Set<Int>()
-            recommendPlaylists = (head + tail).filter { seen.insert($0.id).inserted }
+            recommendPlaylists = ((head ?? []) + (tail ?? [])).filter { seen.insert($0.id).inserted }
+            recommendFetchedAt = Date()
         } else {
-            recommendPlaylists = (try? await MusicAPI.personalizedPlaylists(limit: 30)) ?? []
+            if let playlists = try? await MusicAPI.personalizedPlaylists(limit: 30) {
+                recommendPlaylists = playlists
+                recommendFetchedAt = Date()
+            }
+            // Failure keeps the previous list; no TTL stamp, so the next
+            // reload retries.
         }
-        recommendFetchedAt = Date()
     }
 
     // MARK: - Curated
@@ -116,10 +127,16 @@ final class CarPlayContentStore {
         if !force, Date().timeIntervalSince(curatedFetchedAt) < ttl,
            !highQualityPlaylists.isEmpty, !hotPlaylists.isEmpty { return }
 
-        async let hq = (try? await MusicAPI.highQualityPlaylists(limit: 50))?.playlists ?? []
-        async let hot = (try? await MusicAPI.topPlaylists(category: "全部", limit: 50))?.playlists ?? []
-        highQualityPlaylists = await hq
-        hotPlaylists = await hot
+        // 05-F17: TTL is stamped only when at least one call succeeded;
+        // a failure keeps the previous lists and leaves the timestamp
+        // alone so the next reload retries.
+        async let hq = (try? await MusicAPI.highQualityPlaylists(limit: 50))?.playlists
+        async let hot = (try? await MusicAPI.topPlaylists(category: "全部", limit: 50))?.playlists
+        let hqPlaylists = await hq
+        let hotPlaylistsValue = await hot
+        guard hqPlaylists != nil || hotPlaylistsValue != nil else { return }
+        if let hqPlaylists { highQualityPlaylists = hqPlaylists }
+        if let hotPlaylistsValue { hotPlaylists = hotPlaylistsValue }
         curatedFetchedAt = Date()
     }
 
@@ -134,8 +151,12 @@ final class CarPlayContentStore {
             return
         }
         if !force, Date().timeIntervalSince(officialFetchedAt) < ttl, !officialPlaylists.isEmpty { return }
-        officialPlaylists = (try? await MusicAPI.topPlaylists(category: "官方", limit: 30))?.playlists ?? []
-        officialFetchedAt = Date()
+        // 05-F17: success (even legitimately empty) stamps the TTL; a
+        // failure keeps the previous list and leaves the timestamp alone.
+        if let playlists = (try? await MusicAPI.topPlaylists(category: "官方", limit: 30))?.playlists {
+            officialPlaylists = playlists
+            officialFetchedAt = Date()
+        }
     }
 
     /// Chinese playlists — backs the "Chinese" chip in the App's Curated tab.
@@ -147,8 +168,12 @@ final class CarPlayContentStore {
             return
         }
         if !force, Date().timeIntervalSince(chineseFetchedAt) < ttl, !chinesePlaylists.isEmpty { return }
-        chinesePlaylists = (try? await MusicAPI.topPlaylists(category: "华语", limit: 30))?.playlists ?? []
-        chineseFetchedAt = Date()
+        // 05-F17: same as fetchOfficialPlaylists — failure keeps the
+        // previous list and does not stamp the TTL.
+        if let playlists = (try? await MusicAPI.topPlaylists(category: "华语", limit: 30))?.playlists {
+            chinesePlaylists = playlists
+            chineseFetchedAt = Date()
+        }
     }
 
     // MARK: - Toplists
@@ -157,8 +182,11 @@ final class CarPlayContentStore {
     func fetchToplists(force: Bool = false) async {
         if !force, Date().timeIntervalSince(toplistsFetchedAt) < ttl, !toplists.isEmpty { return }
 
-        toplists = (try? await MusicAPI.toplists()) ?? []
-        toplistsFetchedAt = Date()
+        // 05-F17: failure keeps the previous list and does not stamp the TTL.
+        if let lists = try? await MusicAPI.toplists() {
+            toplists = lists
+            toplistsFetchedAt = Date()
+        }
     }
 
     // MARK: - Daily recommend
@@ -231,7 +259,9 @@ final class CarPlayContentStore {
             let subtitle = parts.count > 1 ? parts.dropLast().joined(separator: "|") : nil
             return CarPlayRadarPlaylist(id: id, title: title, subtitle: subtitle, coverURL: brief.coverImgUrl)
         }
-        radarFetchedAt = Date()
+        // 05-F17: if every brief failed, the list is empty but the TTL
+        // must not be stamped — the next reload should retry.
+        if !briefs.isEmpty { radarFetchedAt = Date() }
     }
 
     // MARK: - New albums
@@ -239,8 +269,11 @@ final class CarPlayContentStore {
     /// Loads the latest albums (first 20).
     func fetchNewAlbums(force: Bool = false) async {
         if !force, Date().timeIntervalSince(albumsFetchedAt) < ttl, !newAlbums.isEmpty { return }
-        newAlbums = (try? await MusicAPI.newAlbums(limit: 20)) ?? []
-        albumsFetchedAt = Date()
+        // 05-F17: failure keeps the previous list and does not stamp the TTL.
+        if let albums = try? await MusicAPI.newAlbums(limit: 20) {
+            newAlbums = albums
+            albumsFetchedAt = Date()
+        }
     }
 
     // MARK: - Top artists
@@ -250,9 +283,11 @@ final class CarPlayContentStore {
     /// the same — otherwise the same faces show up every time the user opens CarPlay.
     func fetchTopArtists(force: Bool = false) async {
         if !force, Date().timeIntervalSince(artistsFetchedAt) < ttl, !topArtists.isEmpty { return }
-        let artists = (try? await MusicAPI.topArtists()) ?? []
-        topArtists = Array(artists.shuffled().prefix(6))
-        artistsFetchedAt = Date()
+        // 05-F17: failure keeps the previous list and does not stamp the TTL.
+        if let artists = try? await MusicAPI.topArtists() {
+            topArtists = Array(artists.shuffled().prefix(6))
+            artistsFetchedAt = Date()
+        }
     }
 
     // MARK: - Playlist detail

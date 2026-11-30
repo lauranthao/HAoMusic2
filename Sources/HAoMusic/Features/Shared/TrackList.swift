@@ -871,6 +871,7 @@ struct AddToPlaylistSheet: View {
     @State private var creating = false
     @State private var busyPlaylistID: Int?
     @State private var statusMessage: String?
+    @State private var showRefreshPlaylists = false
 
     private var isBusy: Bool { creating || busyPlaylistID != nil }
 
@@ -888,10 +889,39 @@ struct AddToPlaylistSheet: View {
                     .padding(.bottom, Theme.Spacing.control)
                     .accessibilityIdentifier("addToPlaylistStatus")
             }
+            if showRefreshPlaylists {
+                Button("刷新歌单列表") {
+                    showRefreshPlaylists = false
+                    Task { await account.refreshLibrary() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.horizontal, Theme.Spacing.component)
+                .padding(.bottom, Theme.Spacing.control)
+            }
             Divider().opacity(0.4)
             if account.createdPlaylists.isEmpty {
-                EmptyStateView(icon: "music.note.list", title: "还没有创建歌单")
+                // 空列表分两种：真没歌单，还是曲库没加载出来。后者显示
+                // 错误文案 + 重试，而不是一句“还没有创建歌单”。
+                if let libraryError = account.libraryErrorMessage {
+                    VStack(spacing: Theme.Spacing.control) {
+                        Text(libraryError)
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, Theme.Spacing.component)
+                        Button("刷新歌单列表") {
+                            Task { await account.refreshLibrary() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity)
                     .frame(height: 200)
+                } else {
+                    EmptyStateView(icon: "music.note.list", title: "还没有创建歌单")
+                        .frame(height: 200)
+                }
             } else {
                 ScrollView {
                     LazyVStack(spacing: 1) {
@@ -951,6 +981,7 @@ struct AddToPlaylistSheet: View {
     private func add(to playlist: PlaylistSummary) {
         guard !isBusy else { return }
         statusMessage = nil
+        showRefreshPlaylists = false
         busyPlaylistID = playlist.id
         Task {
             defer { busyPlaylistID = nil }
@@ -967,6 +998,7 @@ struct AddToPlaylistSheet: View {
         let name = newName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, !isBusy else { return }
         statusMessage = nil
+        showRefreshPlaylists = false
         creating = true
         Task {
             defer { creating = false }
@@ -976,7 +1008,9 @@ struct AddToPlaylistSheet: View {
                     await finishSuccess(playlistName: name)
                 }
             } catch {
-                await finishFailure(error)
+                // 歌单可能其实已建（服务端已确认、只是回读慢）：给一个
+                // “刷新歌单列表”按钮，别让用户直接再建一个重名的。
+                await finishFailure(error, offersRefresh: true)
             }
         }
     }
@@ -992,7 +1026,7 @@ struct AddToPlaylistSheet: View {
     }
 
     @MainActor
-    private func finishFailure(_ error: Error) async {
+    private func finishFailure(_ error: Error, offersRefresh: Bool = false) async {
         if PlaylistAddError.isAlreadyInPlaylist(error) {
             let message = String(localized: "歌单中已有此歌曲")
             dismiss()
@@ -1001,6 +1035,7 @@ struct AddToPlaylistSheet: View {
         }
         let message = error.localizedDescription
         statusMessage = message
+        showRefreshPlaylists = offersRefresh
         ToastCenter.shared.show(message)
     }
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import os
 
@@ -139,6 +140,22 @@ actor OfflineStore {
         return try await verify(record, database: db)
     }
 
+    /// 04-P2-9: the staged file's own duration, read from its container
+    /// header (`AVAudioFile.length` / sample rate — no second full
+    /// decode; the validator already decoded every frame). The
+    /// descriptor's duration is only a probe value from the source and
+    /// can be wrong for VBR files; the stored descriptor must carry the
+    /// file's real length. Nil when the header cannot be read, in which
+    /// case the caller keeps the probe value rather than failing a file
+    /// the validator already accepted.
+    private static func measuredDuration(of url: URL) -> TimeInterval? {
+        guard let audio = try? AVAudioFile(forReading: url),
+              audio.processingFormat.sampleRate > 0 else { return nil }
+        let duration = Double(audio.length) / audio.processingFormat.sampleRate
+        guard duration.isFinite, duration > 0 else { return nil }
+        return duration
+    }
+
     /// Verifies a staged download and publishes it. Returns the descriptor
     /// the record was stored under (a provisional descriptor is finalized
     /// with the checksum computed while verifying, which re-keys the
@@ -153,8 +170,18 @@ actor OfflineStore {
             let checksum = try await validateAudio(staging, record.descriptor)
             // Removal while verifying wins: the file is deleted, not published.
             guard let current = try db.record(id: id), current.state == .verifying else { throw CancellationError() }
+            // 04-P2-9: the validator accepted this file (size, MD5, full
+            // decode); correct the descriptor's probe duration to the
+            // file's measured length before it is stored, so the stored
+            // descriptor agrees with the file. `finalized` only swaps the
+            // checksum — duration is fixed here, at the finalization point.
+            let measured = Self.measuredDuration(of: staging)
             if record.descriptor.identity.md5Provisional {
-                let finalized = record.descriptor.finalized(checksum: checksum)
+                var finalized = record.descriptor.finalized(checksum: checksum)
+                if let measured, abs(measured - finalized.duration) > 0.001 {
+                    finalized = OfflineAudioDescriptor(identity: finalized.identity, byteCount: finalized.byteCount,
+                                                       duration: measured)
+                }
                 var published = OfflineAudioRecord(descriptor: finalized)
                 published.retainedBy = current.retainedBy
                 published.lastPlayed = current.lastPlayed
@@ -174,7 +201,8 @@ actor OfflineStore {
                 // without a row.
                 try db.remove(id: id)
                 try db.save(published)
-                try FileManager.default.moveItem(at: staging, to: audioURL(published))
+                try await publishStagedFile(staging: staging, final: audioURL(published),
+                                            descriptor: published.descriptor)
                 try protect(audioURL(published))
                 published.state = .complete
                 published.verifiedModificationDate = try audioURL(published).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
@@ -182,14 +210,34 @@ actor OfflineStore {
                 return finalized
             }
             record = current
-            try FileManager.default.moveItem(at: staging, to: audioURL(record))
+            // 04-P2-9: same correction as the finalized branch above — a
+            // non-provisional descriptor can carry the same wrong probe
+            // duration (VBR MP3 with a real MD5), and its row is stored
+            // below. Duration is not part of the record id, so this does
+            // not re-key the row.
+            if let measured, abs(measured - record.descriptor.duration) > 0.001 {
+                record = OfflineAudioRecord(descriptor: OfflineAudioDescriptor(identity: record.descriptor.identity,
+                                                                               byteCount: record.descriptor.byteCount,
+                                                                               duration: measured),
+                                            state: record.state, retainedBy: record.retainedBy,
+                                            lastPlayed: record.lastPlayed,
+                                            verifiedModificationDate: record.verifiedModificationDate)
+            }
+            try await publishStagedFile(staging: staging, final: audioURL(record),
+                                        descriptor: record.descriptor)
             try protect(audioURL(record))
             record.state = .complete
             record.verifiedModificationDate = try audioURL(record).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             try db.save(record)
             return record.descriptor
         } catch {
-            try removeFiles(record)
+            // 03-F14: only the staging file this attempt handled is
+            // removed. The old code deleted both staging and audio for
+            // the (old) record id, which — when the finalized id matched
+            // the provisional one, or a previous job had already
+            // published the same file — deleted a verified good file and
+            // left the record `.missing`.
+            try? FileManager.default.removeItem(at: staging)
             guard let current = try db.record(id: id) else { throw error }
             record = current
             if record.retainedBy.isEmpty || record.state == .deleting {
@@ -380,13 +428,21 @@ actor OfflineStore {
                 let candidate = FileManager.default.fileExists(atPath: final.path) ? final : stagingURL(record)
                 do {
                     try OfflineAudioValidator.validate(url: candidate, descriptor: record.descriptor)
-                    if candidate != final { try FileManager.default.moveItem(at: candidate, to: final) }
+                    // 03-F14: when the candidate is the staging file and
+                    // a final file is already in place, the old bare
+                    // `moveItem` threw and the `catch` below deleted the
+                    // good final file. Reuse-or-replace instead.
+                    if candidate != final { try publishStagedFileSync(staging: candidate, final: final, descriptor: record.descriptor) }
                     try protect(final)
                     record.state = .complete
                     record.verifiedModificationDate = try final.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     try db.save(record)
                 } catch {
-                    try removeFiles(record)
+                    // 03-F14: only the candidate file that failed
+                    // validation is removed. The old `removeFiles(record)`
+                    // deleted staging and audio alike, so a good final
+                    // file sitting next to a bad staging file was lost.
+                    try? FileManager.default.removeItem(at: candidate)
                     if record.retainedBy.isEmpty { try db.remove(id: record.id) }
                     else {
                         record.state = .missing
@@ -430,6 +486,43 @@ actor OfflineStore {
     private func stagingURL(_ record: OfflineAudioRecord) -> URL {
         directory.appendingPathComponent(record.descriptor.identity.scopeDirectory)
             .appendingPathComponent("staging/\(record.id).\(record.descriptor.identity.format.rawValue)")
+    }
+
+    /// Publish a staged file, reusing a finished file that is already in
+    /// place (03-F14). Two jobs can finalize the same content — the second
+    /// `moveItem` used to throw "file exists" and the `catch` below then
+    /// deleted the good file. Now: if the final file exists, validate it;
+    /// a valid one is adopted (staging dropped), an invalid one is
+    /// removed and the staged file takes its place. Cancellation is
+    /// never treated as "final is bad".
+    private func publishStagedFile(staging: URL, final: URL, descriptor: OfflineAudioDescriptor) async throws {
+        if FileManager.default.fileExists(atPath: final.path) {
+            do {
+                _ = try await validateAudio(final, descriptor)
+                try? FileManager.default.removeItem(at: staging)
+                return
+            } catch {
+                if error is CancellationError { throw error }
+                try? FileManager.default.removeItem(at: final)
+            }
+        }
+        try FileManager.default.moveItem(at: staging, to: final)
+    }
+
+    /// Synchronous twin of `publishStagedFile`, for startup recovery
+    /// (`preparedDatabase` is not async): same reuse-or-replace rule,
+    /// validated with `OfflineAudioValidator` directly.
+    private func publishStagedFileSync(staging: URL, final: URL, descriptor: OfflineAudioDescriptor) throws {
+        if FileManager.default.fileExists(atPath: final.path) {
+            do {
+                try OfflineAudioValidator.validate(url: final, descriptor: descriptor)
+                try? FileManager.default.removeItem(at: staging)
+                return
+            } catch {
+                try? FileManager.default.removeItem(at: final)
+            }
+        }
+        try FileManager.default.moveItem(at: staging, to: final)
     }
 
     private func removeFiles(_ record: OfflineAudioRecord) throws {

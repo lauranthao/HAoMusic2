@@ -14,7 +14,12 @@ enum CustomSourceLogic {
     static let tokenOrder = ["128k", "320k", "flac", "flac24bit"]
 
     /// Streams below this are previews or placeholders, not the track.
-    static let minimumBitrate: Double = 96_000
+    /// 64kbps: genuine low-bitrate recordings (old tapes, voice) sit
+    /// below the old 96kbps floor and were refused as previews. The
+    /// duration check in `validate` still rejects short files: a trial
+    /// clip's total size over the full track length reads as a very low
+    /// bitrate, so the floor only has to catch what duration cannot.
+    static let minimumBitrate: Double = 64_000
 
     /// Reads `@name`, `@version` and similar tags from the leading comment
     /// block. Only the first occurrence of each key is kept; anything

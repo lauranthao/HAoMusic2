@@ -14,6 +14,11 @@ final class AccountStore: ObservableObject {
     @Published var likedAlbums: [AlbumSummary] = []
     @Published var likedArtists: [ArtistSummary] = []
     @Published var isBootstrapped = false
+    /// The last library load failure, if any, so the add-to-playlist sheet
+    /// (and the 我的 page) can show a retry instead of an empty list.
+    /// Cleared on the next successful load; a network reconnect already
+    /// re-runs the load.
+    @Published private(set) var libraryErrorMessage: String?
 
     var isLoggedIn: Bool { hasAuthCookie && profile != nil }
     private var currentAuthenticationFingerprint: String? {
@@ -90,11 +95,28 @@ final class AccountStore: ObservableObject {
     }
 
     private init() {
-        if provider == .netease, let snapshot = AccountSnapshotStorage.shared.load(fingerprint: MusicClient.shared.authenticationFingerprint) {
+        // 快照按 provider 分文件：QQ 的 uin 与网易 userId 不在同一 ID
+        // 空间，不共用文件；加载时用各家稳定的登录身份校验，不用
+        // MusicProviderContext 的 ticket（每启动变一次，快照永不过期）。
+        if let fingerprint = snapshotFingerprint(for: provider),
+           let snapshot = AccountSnapshotStorage.shared.load(provider: provider, fingerprint: fingerprint) {
             profile = snapshot.profile
             likedTrackIDs = snapshot.likedTrackIDs
             userPlaylists = snapshot.playlists
-            profileBinding = snapshot.authenticationFingerprint
+            profileBinding = currentAuthenticationFingerprint
+        }
+    }
+
+    /// Stable per-account snapshot identity: the NetEase MUSIC_U binding,
+    /// otherwise the platform's own persisted login id. The provider
+    /// ticket is deliberately not used — it is a fresh UUID every launch.
+    private func snapshotFingerprint(for provider: MusicProvider) -> String? {
+        switch provider {
+        case .netease: return MusicClient.shared.authenticationFingerprint
+        case .qq: return QQMusicAuth.shared.isLoggedIn ? "qq:\(QQMusicAuth.shared.uin)" : nil
+        case .kugou: return KugouMusicAuth.shared.isLoggedIn ? "kugou:\(KugouMusicAuth.shared.userId)" : nil
+        case .qishui: return QishuiMusicAPI.shared.isLoggedIn ? "qishui:\(QishuiMusicAPI.shared.userID)" : nil
+        case .bodian: return BodianMusicAPI.shared.isLoggedIn ? "bodian:\(BodianMusicAPI.shared.userID)" : nil
         }
     }
 
@@ -223,8 +245,10 @@ final class AccountStore: ObservableObject {
             }
             if provider == .qishui || provider == .qq || provider == .bodian { NowPlayingManager.shared.refreshLikeState() }
             syncPlaylistContents()
+            libraryErrorMessage = nil
+            saveSnapshot()
         } catch is CancellationError { return }
-        catch { /* Library keeps its previous content; retry on next refresh. */ }
+        catch { libraryErrorMessage = error.localizedDescription }
     }
 
     func refreshLibrary() async {
@@ -237,6 +261,12 @@ final class AccountStore: ObservableObject {
         async let sublists = refreshSublists()
         let (fetchedPlaylists, fetchedLiked, _) = await (playlists, liked, sublists)
         guard profile?.userId == uid, profileBinding == MusicClient.shared.authenticationFingerprint else { return }
+        // 02-F-15 (NetEase branch): the non-NetEase branch records its error in
+        // libraryErrorMessage; this branch used try? and swallowed failures, so
+        // the 我的-page banner never appeared for NetEase. Either fetch failing
+        // means the library shown is stale.
+        libraryErrorMessage = (fetchedPlaylists == nil || fetchedLiked == nil)
+            ? String(localized: "曲库加载失败，请检查网络后重试") : nil
         userPlaylists = fetchedPlaylists ?? userPlaylists
         if let ids = fetchedLiked { likedTrackIDs = Set(ids) }
         saveSnapshot()
@@ -316,7 +346,10 @@ final class AccountStore: ObservableObject {
         let serialize = provider == .qishui || provider == .qq || provider == .bodian
         let session = sessionRevision
         if serialize {
-            guard pendingPlatformLikes[trackID] == nil else { return }
+            guard pendingPlatformLikes[trackID] == nil else {
+                ToastCenter.shared.show(String(localized: "正在处理收藏，请稍候"))
+                return
+            }
             pendingPlatformLikes[trackID] = session
         }
         mutationRevision += 1
@@ -337,8 +370,12 @@ final class AccountStore: ObservableObject {
                 try await PlatformMusicAPI.shared.like(id: trackID, liked: like)
             }
         } catch {
-            guard session == sessionRevision, scope == offlineScope else { return }
-            if like { likedTrackIDs.remove(trackID) } else { likedTrackIDs.insert(trackID) }
+            // 只在内存仍停在本次乐观值时才回滚：切平台/重登已经清掉并重拉
+            // 过 likedTrackIDs 时，当前值就是服务端真相，不动它；还在旧值
+            // 上时，无论 session/scope 变没变都回滚，不留错误的乐观心形。
+            if likedTrackIDs.contains(trackID) == like {
+                if like { likedTrackIDs.remove(trackID) } else { likedTrackIDs.insert(trackID) }
+            }
             ToastCenter.shared.show(error.localizedDescription)
         }
         guard session == sessionRevision, scope == offlineScope else { return }
@@ -355,6 +392,7 @@ final class AccountStore: ObservableObject {
             if provider == .qishui { try QishuiMusicAPI.shared.logout() }
             else if provider == .bodian { try BodianMusicAPI.shared.logout() }
             else if provider == .qq { QQMusicAuth.shared.logout() } else { KugouMusicAuth.shared.logout() }
+            AccountSnapshotStorage.shared.clear(provider: provider)
             MusicProviderContext.shared.activate(provider)
             await changeProvider(provider)
             return
@@ -363,7 +401,7 @@ final class AccountStore: ObservableObject {
         let revokeSession = SyncService.shared.shouldRevokeLoginSession(accountID: authenticatedAccountID)
         try MusicClient.shared.clearAuthCookies()
         bootstrapGeneration += 1
-        AccountSnapshotStorage.shared.clear()
+        AccountSnapshotStorage.shared.clear(provider: .netease)
         applyProfile(nil, binding: nil)
         if revokeSession { try await MusicAPI.logout(detachedCookies: cookies) }
     }
@@ -422,10 +460,10 @@ final class AccountStore: ObservableObject {
     }
 
     private func saveSnapshot() {
-        guard provider == .netease else { return }
-        guard let profile, let binding = profileBinding, binding == MusicClient.shared.authenticationFingerprint else { return }
+        guard let profile, let binding = snapshotFingerprint(for: provider) else { return }
         try? AccountSnapshotStorage.shared.save(.init(authenticationFingerprint: binding, profile: profile,
-                                                      likedTrackIDs: likedTrackIDs, playlists: userPlaylists, savedAt: Date()))
+                                                      likedTrackIDs: likedTrackIDs, playlists: userPlaylists, savedAt: Date()),
+                                                provider: provider)
     }
 
     /// Refresh the login cookie at most once per calendar day.

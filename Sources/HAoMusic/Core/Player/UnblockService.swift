@@ -150,7 +150,9 @@ enum UnblockService {
 
     /// Returns at the deadline even when the operation ignores cancellation,
     /// e.g. while it waits for a shared script load or search.
-    private static func withTimeout<T: Sendable>(
+    /// Internal so one script's work can be capped inside the provider
+    /// (see `CustomAudioSourceProvider.perScriptTimeout`).
+    static func withTimeout<T: Sendable>(
         _ seconds: TimeInterval,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {

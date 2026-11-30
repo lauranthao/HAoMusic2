@@ -71,11 +71,20 @@ final class QueueOrderSelector {
     /// Rounds each candidate has been passed over for. The aging term reads
     /// this; nothing else does.
     private var lostRounds: [Int: Int] = [:]
-    /// Candidates that could not be fetched or analyzed. Never retried this
-    /// session — a track the service will not serve at the scoring level will not
-    /// start serving it three minutes later, and retrying would starve the
-    /// budget-1 queue behind a track that can never join the pool.
-    private var refused: Set<Int> = []
+    /// Candidates that could not be fetched or analyzed, by the time the
+    /// refusal was recorded. A refusal expires after `refusedTTL` (01-F13):
+    /// `scoringAnalysis` reports every failure — trial fragment, no URL,
+    /// download or analysis error — through the same `.refused` case, so
+    /// one network hiccup is indistinguishable from a track the service
+    /// will never serve, and a refusal that never expired would keep a
+    /// merely unlucky track out of the pool for the rest of the session.
+    /// Within the TTL a refused track stays out of the ladder, so a pick
+    /// never burns its download budget re-trying the same track; once the
+    /// TTL lapses the next pick may admit it again. Same 60-second shape
+    /// as `UnblockMiss.noStream`.
+    private var refused: [Int: Date] = []
+    /// How long a fetch refusal keeps a track out of the candidate pool.
+    static let refusedTTL: TimeInterval = 60
     /// Track IDs already looked up in the `AnalysisStore`, so the disk read
     /// happens once per track rather than once per tick.
     private var scanned: Set<Int> = []
@@ -157,7 +166,7 @@ final class QueueOrderSelector {
     /// other — analyzed, or refused. Once true there is nothing left to wait
     /// for and the pick can be made early instead of at the deadline.
     func isSettled(_ pool: [Track]) -> Bool {
-        pool.allSatisfy { analyses[$0.id] != nil || refused.contains($0.id) }
+        pool.allSatisfy { analyses[$0.id] != nil || isRefused($0.id) }
     }
 
     func hasAnalysis(for track: Track) -> Bool { analyses[track.id] != nil }
@@ -291,7 +300,16 @@ final class QueueOrderSelector {
     }
 
     private func isUnresolved(_ track: Track) -> Bool {
-        analyses[track.id] == nil && !refused.contains(track.id)
+        analyses[track.id] == nil && !isRefused(track.id)
+    }
+
+    /// Whether the track is inside its refusal TTL. An expired entry
+    /// counts as not refused; the stale timestamp is left in place and
+    /// overwritten if the track is refused again (one entry per track id,
+    /// so the table cannot grow without bound).
+    private func isRefused(_ id: Int) -> Bool {
+        guard let refusedAt = refused[id] else { return false }
+        return Date().timeIntervalSince(refusedAt) < Self.refusedTTL
     }
 
     private func startFetch(_ track: Track) {
@@ -316,7 +334,7 @@ final class QueueOrderSelector {
                 self.analyses[track.id] = analysis
                 PlaybackJournal.note("order fetch ok id=\(track.id)")
             case .refused(let why):
-                self.refused.insert(track.id)
+                self.refused[track.id] = Date()
                 PlaybackJournal.note("order fetch refused id=\(track.id) why=\(why)")
             }
             self.onCandidateReady?()
@@ -591,7 +609,7 @@ final class QueueOrderSelector {
     }
 
     func injectRefusalForTesting(trackID id: Int) {
-        refused.insert(id)
+        refused[id] = Date()
         scanned.insert(id)
     }
 

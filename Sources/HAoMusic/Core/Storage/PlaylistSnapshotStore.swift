@@ -89,15 +89,27 @@ actor PlaylistSnapshotStore {
         recommendationReplacements[url] = nil
     }
 
-    func save(_ snapshot: PlaylistSnapshot, scope: String, token: UUID) throws {
+    /// Stores the snapshot unless a newer refresh has superseded this
+    /// token. Returns whether the snapshot was actually written (03-F15):
+    /// the old silent `return` left callers unable to tell "saved" from
+    /// "a foreground refresh took over", so a background refresh that lost
+    /// the race — followed by a failed foreground refresh — looked
+    /// exactly like a successful save. The foreground-first priority
+    /// itself is unchanged; only the outcome is now visible.
+    @discardableResult
+    func save(_ snapshot: PlaylistSnapshot, scope: String, token: UUID) throws -> Bool {
         let url = file(id: snapshot.detail.id, scope: scope)
-        guard refreshes[url]?.token == token else { return }
+        guard refreshes[url]?.token == token else {
+            print("Playlist snapshot for \(snapshot.detail.id) superseded by a newer refresh; discarding.")
+            return false
+        }
         var snapshot = snapshot
         for (id, replacement) in recommendationReplacements[url] ?? [:] {
             snapshot.replaceRecommendation(id, with: replacement)
         }
         if let removed = removedTracks[url], !removed.isEmpty { snapshot.remove(removed) }
         try write(snapshot, to: url)
+        return true
     }
 
     func remove(trackID: Int, playlistID: Int, scope: String) throws {

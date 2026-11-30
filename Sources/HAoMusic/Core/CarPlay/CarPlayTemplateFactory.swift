@@ -218,7 +218,9 @@ extension CarPlayTemplateFactory {
         isFMMode: Bool,
         isPlaying: Bool,
         currentTrack: Track?,
-        onActionTap: @escaping () -> Void
+        onActionTap: @escaping () -> Void,
+        errorMessage: String? = nil,
+        onRetryTap: (() -> Void)? = nil
     ) -> [CPListSection] {
         var sections: [CPListSection] = []
 
@@ -239,7 +241,12 @@ extension CarPlayTemplateFactory {
                     sectionIndexTitle: nil
                 ))
             } else {
-                let placeholder = CPListItem(text: String(localized: "正在准备漫游…"), detailText: nil)
+                // 05-F11: a failed fetch replaces the "preparing…" empty
+                // state with the failure message; nil restores it.
+                let placeholder = CPListItem(
+                    text: errorMessage ?? String(localized: "正在准备漫游…"),
+                    detailText: nil
+                )
                 placeholder.accessoryType = .none
                 placeholder.handler = { _, completion in completion() }
                 sections.append(CPListSection(
@@ -247,6 +254,25 @@ extension CarPlayTemplateFactory {
                     header: String(localized: "正在漫游"),
                     sectionIndexTitle: nil
                 ))
+            }
+
+            // 05-F11: a tappable retry row. With a track showing, the
+            // placeholder above is gone, so the message rides as this
+            // row's detail text; with no track the placeholder already
+            // shows it. The retry re-fetches via onRetryTap — never a
+            // resume, which cannot fetch anything.
+            if let errorMessage, let onRetryTap {
+                let retryItem = CPListItem(
+                    text: String(localized: "重试"),
+                    detailText: currentTrack == nil ? nil : errorMessage
+                )
+                retryItem.accessoryType = .disclosureIndicator
+                retryItem.setImage(UIImage(systemName: "arrow.clockwise"))
+                retryItem.handler = { _, completion in
+                    onRetryTap()
+                    completion()
+                }
+                sections.append(CPListSection(items: [retryItem]))
             }
         }
 

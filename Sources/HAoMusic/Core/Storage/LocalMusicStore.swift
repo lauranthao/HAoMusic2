@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import CryptoKit
 import Foundation
 
 /// One imported local audio file: the index record stored in `index.json`.
@@ -7,6 +8,13 @@ struct LocalMusicEntry: Codable, Hashable, Identifiable {
     var id: Int               // Sequential negative id: -1, -2, ...
     var fileName: String      // Actual file name under Documents/LocalMusic
     var fileSize: Int         // Dedup key together with fileName; 0 means unknown
+    /// MD5 of the file bytes, filled in at import time. The dedup key that
+    /// survives a rename; nil for entries written before hashing existed
+    /// (adopted Files drops, old indexes), which still dedup by name+size.
+    /// `var` with a default, so old `index.json` files without this key
+    /// still decode (optional) and existing memberwise call sites keep
+    /// working without passing it.
+    var contentMD5: String? = nil
     var title: String         // Tag title, file name fallback when unread
     var artist: String        // Empty when unread
     var album: String         // Empty when unread
@@ -26,6 +34,9 @@ struct LocalMusicEntry: Codable, Hashable, Identifiable {
 struct ImportResult {
     var imported: Int = 0
     var duplicates: Int = 0
+    /// Display names of the files skipped as duplicates, in import order,
+    /// so the report can name them instead of only giving a count.
+    var duplicateNames: [String] = []
     var unsupported: [String] = []
     var unreadable: [String] = []
 }
@@ -46,7 +57,7 @@ private struct FileMetadata {
 
 private enum LocalMusicImportOutcome {
     case imported
-    case duplicate
+    case duplicate(String)
     case unsupported(String)
     case unreadable(String)
     /// The running import was cancelled (timeout path included): the
@@ -96,9 +107,20 @@ final class LocalMusicStore: ObservableObject {
     /// refresh cancels the previous one instead of stacking retries.
     private var backgroundRefreshTask: Task<Void, Never>?
 
+    /// Files whose delete failed (still in the index, kept on purpose):
+    /// retried on the next launch, so a failed delete cannot silently
+    /// resurrect the song later. Persisted by file name.
+    private var pendingDeletionFileNames: Set<String> = []
+    /// Import generation: bumped when the user clears the whole library
+    /// while an import is running. An `importOne` that finishes after the
+    /// bump drops its copy instead of writing the cleared song back.
+    private var importGeneration = 0
+
     private static let metadataRetryLimit = 3
     private static let metadataRetryBatchSize = 5
     private static let damagedFilesDefaultsKey = "LocalMusicDamagedFiles"
+    private static let pendingDeletionDefaultsKey = "LocalMusicPendingDeletion"
+    private static let nextIDDefaultsKey = "LocalMusicNextID"
 
     private var directory: URL { Self.localMusicDirectory }
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
@@ -108,9 +130,15 @@ final class LocalMusicStore: ObservableObject {
     init() {
         try? FileManager.default.createDirectory(
             at: Self.localMusicDirectory, withIntermediateDirectories: true)
+        // Local audio is user content the Files app must still see, but it
+        // must not ride along in iCloud backups (same treatment as the
+        // download side: excluded from backup, readable after first unlock).
+        try? DownloadFileProtection.protect(Self.localMusicDirectory)
         loadDamagedFileKeys()
+        loadPendingDeletionFileNames()
         loadIndex()
         loadRecent()
+        retryPendingDeletions()
         Task {
             await self.fillMissingMetadata()
             await self.validateAdoptedEntries()
@@ -160,11 +188,14 @@ final class LocalMusicStore: ObservableObject {
         var result = ImportResult()
         importProgress = (done: 0, total: urls.count)
         defer { importProgress = nil }
+        let generation = importGeneration
         for url in urls {
-            if Task.isCancelled { break }
-            switch await importOne(url) {
+            if Task.isCancelled || generation != importGeneration { break }
+            switch await importOne(url, generation: generation) {
             case .imported: result.imported += 1
-            case .duplicate: result.duplicates += 1
+            case .duplicate(let name):
+                result.duplicates += 1
+                result.duplicateNames.append(name)
             case .unsupported(let reason): result.unsupported.append(reason)
             case .unreadable(let reason): result.unreadable.append(reason)
             case .cancelled:
@@ -181,7 +212,15 @@ final class LocalMusicStore: ObservableObject {
         return result
     }
 
-    private func importOne(_ url: URL) async -> LocalMusicImportOutcome {
+    /// Invalidates the running import batch, if any: files that finish
+    /// copying afterwards drop their copy instead of appending an entry.
+    /// Called by "clear all" before deleting, so a still-running import
+    /// cannot write the just-cleared songs back into the library.
+    func cancelImport() {
+        importGeneration += 1
+    }
+
+    private func importOne(_ url: URL, generation: Int) async -> LocalMusicImportOutcome {
         let rawName = url.lastPathComponent.replacingOccurrences(of: "/", with: "_")
         let ext = url.pathExtension.lowercased()
         guard Self.supportedExtensions.contains(ext) else {
@@ -199,8 +238,24 @@ final class LocalMusicStore: ObservableObject {
         }
 
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if size != 0, entries.contains(where: { $0.fileName == rawName && $0.fileSize == size }) {
-            return .duplicate
+        // Name+size alone cannot prove sameness: a different song with the
+        // same name and size would be swallowed, and the same song under a
+        // new name would slip through. When a name+size candidate exists
+        // and it carries a content hash, verify the bytes before deciding;
+        // a hash mismatch means "different song", so the copy proceeds and
+        // `uniqueFileName` renames it. A candidate without a hash (legacy
+        // entry) keeps the old conservative answer: duplicate.
+        if size != 0,
+           let existing = entries.first(where: { $0.fileName == rawName && $0.fileSize == size }) {
+            if let existingHash = existing.contentMD5 {
+                if let sourceHash = await Self.md5(of: url), sourceHash != existingHash {
+                    // Different content: fall through to copy.
+                } else {
+                    return .duplicate(rawName)
+                }
+            } else {
+                return .duplicate(rawName)
+            }
         }
 
         let destName = uniqueFileName(rawName)
@@ -225,10 +280,27 @@ final class LocalMusicStore: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             return .unreadable("\(rawName)：拷贝后文件不完整，请重试")
         }
+        // The library was cleared while this file was copying: drop the
+        // copy instead of writing the cleared song back.
+        guard generation == importGeneration else {
+            try? FileManager.default.removeItem(at: dest)
+            return .cancelled
+        }
+        // Content-hash dedup, the gate the pre-copy name+size check cannot
+        // be: a renamed copy of an already-imported song, and a source that
+        // reported size 0 (so the pre-copy check was bypassed), are both
+        // caught here by the bytes themselves.
+        let destHash = await Self.md5(of: dest)
+        if let destHash, entries.contains(where: { $0.contentMD5 == destHash }) {
+            try? FileManager.default.removeItem(at: dest)
+            return .duplicate(rawName)
+        }
+        try? DownloadFileProtection.protect(dest)
         let entry = LocalMusicEntry(
-            id: nextID(from: entries),
+            id: takeNextID(from: entries),
             fileName: destName,
             fileSize: destSize,
+            contentMD5: destHash,
             title: dest.deletingPathExtension().lastPathComponent,
             artist: "",
             album: "",
@@ -247,17 +319,71 @@ final class LocalMusicStore: ObservableObject {
     /// Deletes files, index entries, and any recent-play records for the
     /// ids. A track already playing keeps playing on its open handle; the
     /// next track resolves past the deleted id.
-    func delete(ids: Set<Int>) {
+    ///
+    /// Returns the display names of entries whose file could not be
+    /// removed. Those entries stay in the index and the file is recorded
+    /// for a retry on the next launch, instead of the old behaviour where
+    /// the index was deleted anyway and the surviving file was re-adopted
+    /// on restart as a "resurrected" song. A file that is already gone
+    /// counts as deleted, not as a failure.
+    @discardableResult
+    func delete(ids: Set<Int>) -> [String] {
+        var failed: [String] = []
+        var keptIDs: Set<Int> = []
         for id in ids {
-            if let entry = entries.first(where: { $0.id == id }) {
-                try? FileManager.default.removeItem(
-                    at: directory.appendingPathComponent(entry.fileName))
+            guard let entry = entries.first(where: { $0.id == id }) else { continue }
+            let url = directory.appendingPathComponent(entry.fileName)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                failed.append(entry.title)
+                keptIDs.insert(id)
+                pendingDeletionFileNames.insert(entry.fileName)
             }
         }
-        entries.removeAll { ids.contains($0.id) }
-        recentRecords.removeAll { ids.contains($0.trackID) }
+        if !failed.isEmpty { persistPendingDeletionFileNames() }
+        entries.removeAll { ids.contains($0.id) && !keptIDs.contains($0.id) }
+        recentRecords.removeAll { ids.contains($0.trackID) && !keptIDs.contains($0.trackID) }
         saveIndex()
         saveRecent()
+        return failed
+    }
+
+    /// Retries the files a previous delete could not remove. Runs once at
+    /// launch, after the index is loaded: a file that is now deletable (or
+    /// already gone) takes its entry with it; a file that still cannot be
+    /// removed stays pending for the next launch.
+    private func retryPendingDeletions() {
+        guard !pendingDeletionFileNames.isEmpty else { return }
+        var remaining = pendingDeletionFileNames
+        var removedNames: Set<String> = []
+        for name in pendingDeletionFileNames {
+            let url = directory.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                remaining.remove(name)
+                removedNames.insert(name)
+            } else if (try? FileManager.default.removeItem(at: url)) != nil {
+                remaining.remove(name)
+                removedNames.insert(name)
+            }
+        }
+        pendingDeletionFileNames = remaining
+        persistPendingDeletionFileNames()
+        guard !removedNames.isEmpty else { return }
+        let removedIDs = Set(entries.filter { removedNames.contains($0.fileName) }.map(\.id))
+        entries.removeAll { removedNames.contains($0.fileName) }
+        recentRecords.removeAll { removedIDs.contains($0.trackID) }
+        saveIndex()
+        saveRecent()
+    }
+
+    private func loadPendingDeletionFileNames() {
+        pendingDeletionFileNames = Set(UserDefaults.standard.stringArray(forKey: Self.pendingDeletionDefaultsKey) ?? [])
+    }
+
+    private func persistPendingDeletionFileNames() {
+        UserDefaults.standard.set(Array(pendingDeletionFileNames), forKey: Self.pendingDeletionDefaultsKey)
     }
 
     /// Records a local track as just played. Kept to 100 entries, newest
@@ -357,7 +483,7 @@ final class LocalMusicStore: ObservableObject {
                 guard !damagedFileKeys.contains(
                     Self.damagedKey(fileName: url.lastPathComponent, fileSize: fileSize)) else { continue }
                 let entry = LocalMusicEntry(
-                    id: nextID(from: result),
+                    id: takeNextID(from: result),
                     fileName: url.lastPathComponent,
                     fileSize: fileSize,
                     title: url.deletingPathExtension().lastPathComponent,
@@ -405,8 +531,19 @@ final class LocalMusicStore: ObservableObject {
 
     // MARK: - Helpers
 
-    private func nextID(from list: [LocalMusicEntry]) -> Int {
-        (list.map(\.id).min() ?? 0) - 1
+    /// Hands out the next local id from a persisted monotonic counter that
+    /// only ever decreases. The old derivation (`min(ids) - 1`) reused -1
+    /// after the library was emptied, so a new song could inherit a dead
+    /// song's id still referenced by recent plays or the persisted player
+    /// queue. The counter is seeded from the entries on first use and
+    /// clamped below every id already in `list`, so entries written before
+    /// the counter existed can never collide with it either.
+    private func takeNextID(from list: [LocalMusicEntry]) -> Int {
+        let stored = UserDefaults.standard.integer(forKey: Self.nextIDDefaultsKey)
+        let floor = (list.map(\.id).min() ?? 0) - 1
+        let next = stored == 0 ? floor : min(stored, floor)
+        UserDefaults.standard.set(next - 1, forKey: Self.nextIDDefaultsKey)
+        return next
     }
 
     private func uniqueFileName(_ name: String) -> String {
@@ -609,6 +746,26 @@ final class LocalMusicStore: ObservableObject {
 
     private func persistDamagedFileKeys() {
         UserDefaults.standard.set(Array(damagedFileKeys), forKey: Self.damagedFilesDefaultsKey)
+    }
+
+    /// Streaming MD5 of a file's bytes, read off the main actor so hashing
+    /// a large import cannot stall the UI. Returns nil when the file cannot
+    /// be opened or read; callers treat that as "hash unknown", never as a
+    /// failure of the import itself.
+    private nonisolated static func md5(of url: URL) async -> String? {
+        await Task.detached(priority: .utility) {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            var digest = Insecure.MD5()
+            do {
+                while let data = try handle.read(upToCount: 256 * 1024), !data.isEmpty {
+                    digest.update(data: data)
+                }
+            } catch {
+                return nil
+            }
+            return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        }.value
     }
 
     // MARK: - Copy

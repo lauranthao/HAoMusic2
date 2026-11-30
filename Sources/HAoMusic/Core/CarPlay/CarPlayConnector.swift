@@ -80,6 +80,20 @@ public final class CarPlayConnector: NSObject {
             }
             .store(in: &cancellables)
 
+        // 05-F11: FM failure / recovery → re-render the FM tab, so the
+        // error state appears when a fetch fails and the plain empty
+        // state returns when the next advance clears fmErrorMessage.
+        // Without this the tab only refreshed on mode / play-state flips
+        // and a failure mid-session would never show on the car screen.
+        PlayerService.shared.$fmErrorMessage
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateFMTab()
+            }
+            .store(in: &cancellables)
+
         // Shuffle / repeat changes → rebuild those two buttons so their icons reflect the new mode.
         // They can be toggled from the phone, the App UI or CarPlay itself, so CarPlay can't assume
         // it is the only mutator and has to follow the published state.
@@ -231,6 +245,12 @@ public final class CarPlayConnector: NSObject {
         nowPlaying.isUpNextButtonEnabled = true
         nowPlaying.upNextTitle = String(localized: "播放队列")
         nowPlaying.isAlbumArtistButtonEnabled = true
+        // 05-F15: remove-then-add so a repeated didConnect (scene rebuild,
+        // re-plug) cannot register this observer twice — whether
+        // CPNowPlayingTemplate.add de-duplicates is system behaviour the
+        // code cannot prove, and a duplicate would push the queue template
+        // twice from one Up Next tap. Removing a never-added observer is a no-op.
+        nowPlaying.remove(self)
         nowPlaying.add(self)
 
         // "Like" button — uses the system's "add to library" styled button.
@@ -364,30 +384,32 @@ public final class CarPlayConnector: NSObject {
 
     /// Loads all four tabs' data into an independent snapshot in parallel.
     /// The last three fetchers are guarded by `loggedIn` so logged-out callers don't hit a guaranteed 401.
-    private func loadAllTabs(into content: CarPlayContentStore, loggedIn: Bool) async {
+    /// - Parameter force: bypasses every fetcher's TTL, so a manual retry
+    ///   row (05-F17) actually re-fetches instead of hitting a just-stamped TTL.
+    private func loadAllTabs(into content: CarPlayContentStore, loggedIn: Bool, force: Bool = false) async {
         if DownloadManager.shared.network.isKnown && !DownloadManager.shared.network.connected {
             await content.fetchDailyTracks(loggedIn: loggedIn)
             await content.fetchRecentsTracks(loggedIn: loggedIn)
             await content.fetchCloudTracks(loggedIn: loggedIn)
             return
         }
-        async let r: Void = content.fetchRecommendPlaylists(loggedIn: loggedIn)
-        async let c: Void = content.fetchCuratedPlaylists()
-        async let o: Void = content.fetchOfficialPlaylists()
-        async let ch: Void = content.fetchChinesePlaylists()
-        async let t: Void = content.fetchToplists()
-        async let d: Void = content.fetchDailyTracks(loggedIn: loggedIn)
-        async let e: Void = content.fetchRecentsTracks(loggedIn: loggedIn)
-        async let l: Void = content.fetchCloudTracks(loggedIn: loggedIn)
-        async let rd: Void = content.fetchRadarPlaylists(loggedIn: loggedIn)
-        async let al: Void = content.fetchNewAlbums()
-        async let ar: Void = content.fetchTopArtists()
+        async let r: Void = content.fetchRecommendPlaylists(loggedIn: loggedIn, force: force)
+        async let c: Void = content.fetchCuratedPlaylists(force: force)
+        async let o: Void = content.fetchOfficialPlaylists(force: force)
+        async let ch: Void = content.fetchChinesePlaylists(force: force)
+        async let t: Void = content.fetchToplists(force: force)
+        async let d: Void = content.fetchDailyTracks(loggedIn: loggedIn, force: force)
+        async let e: Void = content.fetchRecentsTracks(loggedIn: loggedIn, force: force)
+        async let l: Void = content.fetchCloudTracks(loggedIn: loggedIn, force: force)
+        async let rd: Void = content.fetchRadarPlaylists(loggedIn: loggedIn, force: force)
+        async let al: Void = content.fetchNewAlbums(force: force)
+        async let ar: Void = content.fetchTopArtists(force: force)
 
         _ = await (r, c, o, ch, t, d, e, l, rd, al, ar)
     }
 
     /// Only the latest batch of requests is allowed to commit, so cold-start or account-switch races can't let an older account's data clobber a newer one.
-    private func scheduleFullReload(bootstrapIfNeeded: Bool) {
+    private func scheduleFullReload(bootstrapIfNeeded: Bool, force: Bool = false) {
         loadGeneration += 1
         let generation = loadGeneration
         loadTask?.cancel()
@@ -407,7 +429,7 @@ public final class CarPlayConnector: NSObject {
 
             let nextContent = content.copyForReload()
             let loggedIn = AccountStore.shared.isLoggedIn
-            await loadAllTabs(into: nextContent, loggedIn: loggedIn)
+            await loadAllTabs(into: nextContent, loggedIn: loggedIn, force: force)
             guard !Task.isCancelled,
                   generation == loadGeneration,
                   interfaceController != nil else { return }
@@ -418,6 +440,29 @@ public final class CarPlayConnector: NSObject {
             updateFMTab()
             updateLibraryTab()
         }
+    }
+
+    /// 05-F17: the network is known to be down (unknown state does not
+    /// count as offline — it only means no check has run yet).
+    private var isOffline: Bool {
+        let network = DownloadManager.shared.network
+        return network.isKnown && !network.connected
+    }
+
+    /// 05-F17: a tappable retry row for a tab whose load came back empty.
+    /// The copy names the cause — "无网络连接" vs "暂无…" — so the driver
+    /// can tell a dead network from genuinely empty content, and tapping
+    /// the row forces a full reload (bypassing TTLs) instead of leaving
+    /// only a dead empty view.
+    private func retrySection(emptyTitle: String) -> CPListSection {
+        let title = isOffline ? String(localized: "无网络连接") : emptyTitle
+        let item = CPListItem(text: title, detailText: String(localized: "轻点重试"))
+        item.accessoryType = .disclosureIndicator
+        item.handler = { [weak self] _, completion in
+            self?.scheduleFullReload(bootstrapIfNeeded: false, force: true)
+            completion()
+        }
+        return CPListSection(items: [item], header: nil, sectionIndexTitle: nil)
     }
 
     /// Refreshes the Recommend tab's sections, matching `App HomeView.loadedBody` exactly:
@@ -495,10 +540,12 @@ public final class CarPlayConnector: NSObject {
             ))
         }
 
-        recommendTab.updateSections(sections)
         if sections.isEmpty {
-            recommendTab.emptyViewTitleVariants = [String(localized: "暂无推荐歌单")]
+            // 05-F17: empty after a load (not still loading — this only runs
+            // post-load) gets the retry row instead of a bare "暂无…".
+            sections.append(retrySection(emptyTitle: String(localized: "暂无推荐歌单")))
         }
+        recommendTab.updateSections(sections)
     }
 
     /// Tap handler for the Recommend tab's top feature rows:
@@ -522,18 +569,18 @@ public final class CarPlayConnector: NSObject {
     private func startHeartbeatMode() {
         let account = AccountStore.shared
         guard let likedList = account.likedSongsPlaylist else {
-            ToastCenter.shared.show(String(localized: "未找到我喜欢的音乐"))
+            presentCarPlayAlert(String(localized: "未找到我喜欢的音乐"))
             return
         }
         Task {
             guard let seed = account.likedTrackIDs.randomElement() else {
-                ToastCenter.shared.show(String(localized: "先收藏一些喜欢的歌曲吧"))
+                presentCarPlayAlert(String(localized: "先收藏一些喜欢的歌曲吧"))
                 return
             }
             do {
                 let tracks = try await MusicAPI.intelligenceList(songID: seed, playlistID: likedList.id)
                 guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
+                    presentCarPlayAlert(String(localized: "心动模式暂时不可用"))
                     return
                 }
                 PlayerService.shared.play(
@@ -543,9 +590,27 @@ public final class CarPlayConnector: NSObject {
                 )
                 ToastCenter.shared.show(String(localized: "已开启心动模式"))
             } catch {
-                ToastCenter.shared.show(error.localizedDescription)
+                presentCarPlayAlert(error.localizedDescription)
             }
         }
+    }
+
+    /// 05-F11: shows a failure on the CarPlay screen itself. A
+    /// ToastCenter toast only appears on the phone, which the driver
+    /// cannot see — a failed CarPlay action must answer on the car
+    /// screen (CPAlertTemplate), not in the driver's pocket. When
+    /// CarPlay is already gone there is no car screen left, so the
+    /// phone toast is the correct fallback there.
+    private func presentCarPlayAlert(_ message: String) {
+        guard let controller = interfaceController else {
+            ToastCenter.shared.show(message)
+            return
+        }
+        let dismiss = CPAlertAction(title: String(localized: "好"), style: .default) { [weak self] _ in
+            self?.interfaceController?.dismissTemplate(animated: true, completion: nil)
+        }
+        let alert = CPAlertTemplate(titleVariants: [message], actions: [dismiss])
+        controller.presentTemplate(alert, animated: true, completion: nil)
     }
 
     /// Refreshes the Curated tab's sections: high-quality + hot + toplists + official + Chinese playlists.
@@ -601,10 +666,12 @@ public final class CarPlayConnector: NSObject {
                 header: String(localized: "华语歌单")
             ))
         }
-        curatedTab.updateSections(sections)
         if content.highQualityPlaylists.isEmpty, content.hotPlaylists.isEmpty, content.toplists.isEmpty,
            content.officialPlaylists.isEmpty, content.chinesePlaylists.isEmpty {
-            curatedTab.emptyViewTitleVariants = [String(localized: "暂无精选歌单")]
+            // 05-F17: same retry row as the Recommend tab.
+            curatedTab.updateSections([retrySection(emptyTitle: String(localized: "暂无精选歌单"))])
+        } else {
+            curatedTab.updateSections(sections)
         }
     }
 
@@ -625,10 +692,28 @@ public final class CarPlayConnector: NSObject {
             isFMMode: player.isFMMode,
             isPlaying: player.isPlaying,
             currentTrack: player.currentTrack,
-            onActionTap: { [weak self] in self?.handleFMTap() }
+            onActionTap: { [weak self] in self?.handleFMTap() },
+            // 05-F11: only meaningful while FM mode is on; nil restores
+            // the plain "正在准备漫游…" empty state and drops the retry row.
+            errorMessage: player.isFMMode ? player.fmErrorMessage : nil,
+            onRetryTap: { [weak self] in self?.handleFMRetryTap() }
         )
         fmTab.updateSections(sections)
         fmTab.emptyViewTitleVariants = [String(localized: "正在加载…")]
+    }
+
+    /// Retry after an FM fetch failure: re-fetch recommendations.
+    /// Never `togglePlayPause` — resuming cannot fetch anything, and
+    /// `startFM()` bails out while FM is already playing, so a session
+    /// already in FM mode retries via `fmNext()` and only a session
+    /// that somehow left FM mode restarts via `startFM()`.
+    private func handleFMRetryTap() {
+        let player = PlayerService.shared
+        if player.isFMMode {
+            player.fmNext()
+        } else {
+            player.startFM()
+        }
     }
 
     /// What happens when the driver taps the FM tab's action button, depending

@@ -1,4 +1,5 @@
 #if os(macOS)
+import AVFoundation
 import Foundation
 import os
 
@@ -104,15 +105,27 @@ actor EngineAudioCache {
     }
 
     /// Atomically promotes the `.part` file to the final cache entry, then
-    /// runs LRU eviction (sparing the file just committed).
+    /// runs LRU eviction (sparing the file just committed). When a finished
+    /// file already exists, the part is first moved to a temporary name and
+    /// then atomically swapped in (03-F17): the old code deleted the
+    /// finished file before moving, so a failed move left no file at all.
     @discardableResult
     func commitPartFile(for key: Key) throws -> URL {
         let part = partFileURL(for: key)
         let final = fileURL(for: key)
         if FileManager.default.fileExists(atPath: final.path) {
-            try FileManager.default.removeItem(at: final)
+            let replacement = final.deletingLastPathComponent()
+                .appendingPathComponent(final.lastPathComponent + ".tmp-\(UUID().uuidString)")
+            try FileManager.default.moveItem(at: part, to: replacement)
+            do {
+                _ = try FileManager.default.replaceItemAt(final, withItemAt: replacement)
+            } catch {
+                try? FileManager.default.removeItem(at: replacement)
+                throw error
+            }
+        } else {
+            try FileManager.default.moveItem(at: part, to: final)
         }
-        try FileManager.default.moveItem(at: part, to: final)
         evictIfNeeded(sparing: final)
         return final
     }
@@ -176,6 +189,18 @@ actor EngineAudioCache {
                    !(200..<300).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
                 }
+                // 03-F17: a 200 used to be enough to admit the file into
+                // the cache, so a truncated response or an error page
+                // could be served as a complete song. Validate before
+                // it becomes a cache entry — size against the server's
+                // declared length plus a full PCM decode, the same two
+                // checks `OfflineAudioValidator` applies before a
+                // download enters the offline library (this cache never
+                // sees a descriptor, so there is no MD5 or expected
+                // duration to check against). A failed validation keeps
+                // the previous finished file: the `removeItem` below
+                // only runs after validation passes.
+                try Self.validateDownloadedFile(temp, response: response)
                 let final = fileURL(for: key)
                 ensureDirectory()
                 if FileManager.default.fileExists(atPath: final.path) {
@@ -205,6 +230,40 @@ actor EngineAudioCache {
             inflight[key] = download
         }
         consumer.resume(throwing: CancellationError())
+    }
+
+    /// Size (against the server's declared length, when it gives one)
+    /// plus a full PCM decode of the downloaded file. A truncated 200
+    /// or an error page fails here instead of becoming a cache entry
+    /// that only fails when playback reaches the cut. `AVAudioFile`
+    /// cannot prove a file is complete without an expected duration, so
+    /// the declared `Content-Length` is the completeness check; when
+    /// the server gives none, the decode alone still turns away
+    /// unreadable or empty files.
+    private static func validateDownloadedFile(_ url: URL, response: URLResponse) throws {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init)
+        guard let size, size > 0 else { throw OfflineAudioError.incomplete }
+        if response.expectedContentLength > 0, size != response.expectedContentLength {
+            throw OfflineAudioError.incomplete
+        }
+        do {
+            let audio = try AVAudioFile(forReading: url)
+            guard audio.processingFormat.sampleRate > 0, audio.length > 0,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 16_384)
+            else { throw OfflineAudioError.invalidAudio }
+            var frames: Int64 = 0
+            while audio.framePosition < audio.length {
+                let count = AVAudioFrameCount(min(Int64(buffer.frameCapacity), audio.length - audio.framePosition))
+                try audio.read(into: buffer, frameCount: count)
+                guard buffer.frameLength > 0 else { throw OfflineAudioError.invalidAudio }
+                frames += Int64(buffer.frameLength)
+            }
+            guard frames > 0 else { throw OfflineAudioError.invalidAudio }
+        } catch let error as OfflineAudioError {
+            throw error
+        } catch {
+            throw OfflineAudioError.invalidAudio
+        }
     }
 
     /// Downloads `remote`, starting on its CDN twin when its host failed

@@ -1,6 +1,7 @@
 import AVKit
 import Combine
 import SwiftUI
+import os
 
 /// System AirPlay / output-route picker (`AVRoutePickerView`), styled to sit
 /// among the transport controls. Because playback is audio-only (AVPlayer with
@@ -43,6 +44,11 @@ private struct RoutePickerRepresentable: UIViewRepresentable {
     let glyphSize: CGFloat
     let request: Int
 
+    /// 05-F16: the programmatic trigger below depends on
+    /// AVRoutePickerView internals — a missing button must be loud,
+    /// not a silent no-op.
+    private static let log = Logger(subsystem: "sb.moe.kumone", category: "route-picker")
+
     final class Coordinator {
         var request: Int
         init(request: Int) { self.request = request }
@@ -64,8 +70,22 @@ private struct RoutePickerRepresentable: UIViewRepresentable {
         guard request != context.coordinator.request else { return }
         context.coordinator.request = request
         DispatchQueue.main.async {
-            view.subviews.compactMap { $0 as? UIButton }.first?
-                .sendActions(for: .touchUpInside)
+            // 05-F16: there is no public API to open the system route
+            // sheet, so this taps the picker's own UIButton subview. If
+            // Apple ever changes AVRoutePickerView's internals and the
+            // button is gone, log it and fall back to telling the user to
+            // tap the button directly — the view itself stays tappable,
+            // only the programmatic trigger is lost. Do not swap in a
+            // custom route implementation: the system picker is the only
+            // correct entry on iOS.
+            if let button = view.subviews.compactMap({ $0 as? UIButton }).first {
+                button.sendActions(for: .touchUpInside)
+            } else {
+                Self.log.error("AVRoutePickerView has no UIButton subview; cannot open the route sheet programmatically")
+                Task { @MainActor in
+                    ToastCenter.shared.show(String(localized: "请点按 AirPlay 按钮选择设备"))
+                }
+            }
         }
     }
 }

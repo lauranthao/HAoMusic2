@@ -41,6 +41,8 @@ final class CustomSourceStore: ObservableObject {
 
     enum ImportError: LocalizedError {
         case empty, tooLarge, notScript, invalidURL, download(Int)
+        /// The script loaded but is unusable; the message is the concrete load error.
+        case invalidScript(String)
 
         var errorDescription: String? {
             switch self {
@@ -49,6 +51,7 @@ final class CustomSourceStore: ObservableObject {
             case .notScript: return String(localized: "不是有效的音源脚本")
             case .invalidURL: return String(localized: "请输入 http 或 https 链接")
             case .download(let status): return String(localized: "下载失败（HTTP \(status)）")
+            case .invalidScript(let message): return message
             }
         }
     }
@@ -102,7 +105,15 @@ final class CustomSourceStore: ObservableObject {
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
             throw ImportError.notScript
         }
-        let source = try upsert(script: text, fallbackName: (fileName as NSString).deletingPathExtension, sourceURL: sourceURL)
+        guard text.contains("lx") else { throw ImportError.notScript }
+        let fallbackName = (fileName as NSString).deletingPathExtension
+        let header = CustomSourceLogic.header(of: text)
+        let displayName = header["name"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? (fallbackName.isEmpty ? String(localized: "未命名音源") : fallbackName)
+        // A broken script is rejected here, with its concrete load error,
+        // before it replaces anything in the store.
+        try await validateScript(text, name: String(displayName.prefix(48)))
+        let source = try upsert(script: text, fallbackName: fallbackName, sourceURL: sourceURL)
         _ = try? await capabilities(of: source.id)
         return source
     }
@@ -135,7 +146,28 @@ final class CustomSourceStore: ObservableObject {
         }
         unload(source.id)
         save()
+        // 同名替换也是新脚本：与 setEnabled(true) 一样清掉 .custom 的
+        // 失败记忆，否则旧的 noMatch/noStream 记忆会让新脚本在自动切歌
+        // 时不被重试。
+        Task { await UnblockFailureMemory.shared.remove(source: .custom) }
         return source
+    }
+
+    /// Loads a script once in a throwaway sandbox and rejects it when the
+    /// load fails or it declares no usable platform — a broken script must
+    /// fail at import time with its concrete error, not cost a 12-second
+    /// load on every playback. The store is untouched when this throws,
+    /// so replacing a good script with a broken one keeps the good one.
+    private func validateScript(_ text: String, name: String) async throws {
+        let probe = LXScriptRuntime(name: name)
+        defer { probe.close() }
+        let header = CustomSourceLogic.header(of: text)
+        let info = ["name": name, "description": header["description"] ?? "", "version": header["version"] ?? "",
+                    "author": header["author"] ?? "", "homepage": header["homepage"] ?? "", "rawScript": text]
+        let capabilities = try await probe.load(script: text, info: info)
+        guard !capabilities.isEmpty else {
+            throw ImportError.invalidScript(String(localized: "脚本没有声明可用的平台"))
+        }
     }
 
     // MARK: - Clipboard
@@ -174,12 +206,22 @@ final class CustomSourceStore: ObservableObject {
            let export = try? JSONDecoder().decode(Export.self, from: data),
            export.format == Export.formatName || export.format == Export.legacyFormatName {
             var count = 0
+            var lastError: Error?
             for item in export.sources {
-                if (try? upsert(script: item.script, fallbackName: item.name ?? "", sourceURL: item.sourceURL, isEnabled: item.isEnabled)) != nil {
-                    count += 1
+                do {
+                    guard item.script.contains("lx") else { throw ImportError.notScript }
+                    let header = CustomSourceLogic.header(of: item.script)
+                    let displayName = header["name"].flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (item.name?.isEmpty == false ? item.name! : String(localized: "未命名音源"))
+                    try await validateScript(item.script, name: String(displayName.prefix(48)))
+                    if (try? upsert(script: item.script, fallbackName: item.name ?? "", sourceURL: item.sourceURL, isEnabled: item.isEnabled)) != nil {
+                        count += 1
+                    }
+                } catch {
+                    lastError = error
                 }
             }
-            guard count > 0 else { throw ImportError.notScript }
+            guard count > 0 else { throw lastError ?? ImportError.notScript }
             Task { await loadEnabled() }
             return count
         }
@@ -193,6 +235,10 @@ final class CustomSourceStore: ObservableObject {
             if count == 0, let lastError { throw lastError }
             return count
         }
+        guard trimmed.contains("lx") else { throw ImportError.notScript }
+        let header = CustomSourceLogic.header(of: trimmed)
+        let displayName = header["name"].flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "未命名音源")
+        try await validateScript(trimmed, name: String(displayName.prefix(48)))
         let source = try upsert(script: trimmed, fallbackName: "", sourceURL: nil)
         _ = try? await capabilities(of: source.id)
         return 1

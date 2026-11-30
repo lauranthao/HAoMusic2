@@ -84,9 +84,12 @@ enum CDNHost {
     /// DNS failures, refused or unanswered connections, and the certificate
     /// mismatch a hijacking resolver produces. Not `SecureConnectionFailed`:
     /// a TLS handshake that breaks is as likely the network as the host.
+    /// Not `TimedOut` either (01-F16): a timeout after the request went
+    /// out is the network, not the host, so it must not mark the host
+    /// unreachable for 10 minutes and cut the whole pair over to its twin.
     private static let unreachableURLCodes: Set<Int> = [
         NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorCannotConnectToHost,
-        NSURLErrorTimedOut, NSURLErrorServerCertificateUntrusted,
+        NSURLErrorServerCertificateUntrusted,
     ]
 
     /// `kCFHostErrorHostNotFound` and `kCFHostErrorUnknown` (a getaddrinfo

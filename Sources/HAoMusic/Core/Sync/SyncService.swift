@@ -485,13 +485,38 @@ final class SyncService: ObservableObject {
                     try Task.checkCancellation()
                     lastPublishedPlayback = session
                     hasPublishedPlayback = true
+                    // 03-F19: an account switch that landed while this
+                    // write was in flight leaves a stale record behind
+                    // (the old account's queue, published under the old
+                    // id). The local state was already cleared by then,
+                    // so schedule a correction now instead of waiting
+                    // for the next playback event to notice.
+                    if playbackContext().accountID != accountID {
+                        scheduleSync(SyncRequest(publicationDomains: [.playback]))
+                    }
                 }
             } else if hasPublishedPlayback {
-                let tombstone: SyncRecord<PlaybackSession> = try clock.makeRecord(nil)
-                try await repository.writePlayback(tombstone, connectionID: connectionID)
-                try Task.checkCancellation()
-                lastPublishedPlayback = nil
-                hasPublishedPlayback = false
+                // 03-F19: do not withdraw the published session while
+                // the account is indeterminate. `accountID == nil` with
+                // credentials still present means the profile is
+                // mid-reload or mid-switch (the player was already
+                // reset, the new profile has not landed yet); a
+                // tombstone here would wipe the other device's resume
+                // for an account that is about to come back. A later
+                // event re-publishes or tombstones once the account
+                // settles. A genuine logout has no credentials left, so
+                // it still tombstones as before.
+                let accountIndeterminate = currentPlayback.accountID == nil && AccountStore.shared.hasAuthCookie
+                if !accountIndeterminate {
+                    let tombstone: SyncRecord<PlaybackSession> = try clock.makeRecord(nil)
+                    try await repository.writePlayback(tombstone, connectionID: connectionID)
+                    try Task.checkCancellation()
+                    lastPublishedPlayback = nil
+                    hasPublishedPlayback = false
+                    if playbackContext().accountID != currentPlayback.accountID {
+                        scheduleSync(SyncRequest(publicationDomains: [.playback]))
+                    }
+                }
             }
         }
     }

@@ -998,6 +998,12 @@ final class QishuiMusicAPI: ObservableObject {
         try await send(host: host, path: path, query: query, payload: payload, cookie: cookie).0
     }
 
+    /// 与波点 `send` 同款：这四类 URLError 说明闲置连接已被服务端静默
+    /// 丢掉，换一条新连接重试一次是安全的。
+    nonisolated static func retriesOnFreshConnection(_ code: URLError.Code) -> Bool {
+        [.timedOut, .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed].contains(code)
+    }
+
     func send(host: Host, path: String, query: [String: String] = [:], payload: [String: Any]? = nil,
               form: [String: String]? = nil, cookie: String?, validatesBusiness: Bool = true,
               userAgent: String? = nil, timeout: TimeInterval? = nil,
@@ -1069,8 +1075,18 @@ final class QishuiMusicAPI: ObservableObject {
         if protectsAccount, let body = request.httpBody {
             request.setValue(Self.md5HexDigest(body), forHTTPHeaderField: "X-SS-STUB")
         }
-        let (data, response) = try await session.data(for: request,
+        // 服务端会静默丢掉闲置的 keep-alive 连接：第一次请求只在超时时才
+        // 失败，换一条新连接重试一次（与波点 send 同款，只重试四类
+        // URLError，不重试业务错误）。
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request,
                                                        delegate: protectsAccount ? QishuiNoRedirect() : nil)
+        } catch let error as URLError where Self.retriesOnFreshConnection(error.code) {
+            try Task.checkCancellation()
+            (data, response) = try await session.data(for: request,
+                                                       delegate: protectsAccount ? QishuiNoRedirect() : nil)
+        }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw QishuiError.invalidResponse }
         if [401, 403].contains(http.statusCode) { throw QishuiError.expiredLogin }

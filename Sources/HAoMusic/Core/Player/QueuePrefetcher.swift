@@ -121,8 +121,21 @@ final class QueuePrefetcher {
                     continue
                 }
                 guard isCurrent(ticket) else { return }
+                // 03-F12: the player loader may already be downloading
+                // this song. Joining its `.part` file in `beginWrite` only
+                // saves the second file, not the second download — skip
+                // this prefetch before spending the traffic. The loader's
+                // copy lands in the cache anyway.
+                if await cache.hasInflightWrite(trackID: track.id, requestedQuality: request.quality) { continue }
+                guard isCurrent(ticket) else { return }
                 guard let source = try await resolver(track, request.quality) else { continue }
                 guard isCurrent(ticket) else { return }
+                // 03-F12: re-check after resolving — the loader may have
+                // started while the resolve above was in flight. Same
+                // skip: no second download for a song already being
+                // fetched. (`beginWrite` coalescing below is only the
+                // backstop for a loader that starts after this check.)
+                if await cache.hasInflightWrite(trackID: track.id, requestedQuality: request.quality) { continue }
                 guard !pendingDownloadTrackIDs.contains(track.id) else { visitedTrackIDs.remove(track.id); continue }
                 let limitMB = await cacheLimitMB()
                 guard isCurrent(ticket) else { return }
@@ -209,10 +222,22 @@ final class QueuePrefetcher {
         return CachingAudioResourceLoader.resourceContentType(for: value) == nil ? nil : value
     }
 
-    /// The service's own file at the chosen quality. Trials and songs it refuses
-    /// are left to playback, which knows how to fall back.
+    /// The NetEase service's own file at the chosen quality — and only
+    /// NetEase. Prefetch deliberately does not walk playback's
+    /// per-platform source selection (`resolveAndLoad`: QQ vkey, then
+    /// `PlatformMusicAPI.songURLs` for KuGou/Qishui/Bodian, then NetEase):
+    /// a foreign platform's id sent to the NetEase endpoint either fails
+    /// silently or resolves the wrong song, so non-NetEase tracks are
+    /// skipped here explicitly and left to playback, whose loader fills
+    /// the cache when they play. Trials and songs it refuses are left to
+    /// playback, which knows how to fall back.
     static func resolveSongURL(track: Track, quality: String) async throws -> QueuePrefetchSource? {
-        guard let data = try await MusicAPI.songURLRetrying(ids: [track.id], level: quality).first,
+        // NetEase tracks carry no platform song of their own; any track
+        // with a platform handle from another service — or a QQ mid — is
+        // not a NetEase id and must never reach the NetEase endpoint.
+        guard track.platformSong?.source == .netease || track.platformSong == nil,
+              track.qqMid?.isEmpty ?? true,
+              let data = try await MusicAPI.songURLRetrying(ids: [track.id], level: quality).first,
               data.freeTrialInfo == nil, let string = data.url,
               let url = track.remotePlaybackURL(string) else { return nil }
         return .init(url: url, servedQuality: data.level, byteCount: Int64(max(data.size, 0)), fileExtension: data.type)

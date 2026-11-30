@@ -117,11 +117,17 @@ enum OfflineContextResolver {
                         online: () async throws -> Resolution?) async throws -> Resolution? {
         let downloads = DownloadManager.shared
         let scope = AccountStore.shared.offlineScope
+        // The online path is ticket-checked by the caller after it
+        // returns; the offline path returns stored data, so it must
+        // carry the same scope/ticket validation itself (附加 C).
+        let ticket = MusicProviderContext.shared.ticket
         await downloads.start()
         guard scope == AccountStore.shared.offlineScope else { throw CancellationError() }
+        try MusicProviderContext.shared.check(ticket)
         if context.kind == .playlist, let scope,
            let saved = await PlaylistSnapshotStore.shared.load(id: context.id, scope: scope) {
             guard scope == AccountStore.shared.offlineScope else { throw CancellationError() }
+            try MusicProviderContext.shared.check(ticket)
             let summary = AccountStore.shared.userPlaylists.first { $0.id == context.id }
             if offline || !saved.needsBackgroundRefresh(summary: summary),
                !saved.detail.tracks.isEmpty || saved.isComplete {
@@ -133,6 +139,8 @@ enum OfflineContextResolver {
         // The manager may still be switching accounts; then it has nothing to offer.
         let local = downloads.accountScope == scope ? downloads.localTracks(for: context, likedTrackIDs: liked) : []
         if offline {
+            guard scope == AccountStore.shared.offlineScope else { throw CancellationError() }
+            try MusicProviderContext.shared.check(ticket)
             if !local.isEmpty { return (local, context.source) }
             throw URLError(.notConnectedToInternet)
         }
@@ -142,6 +150,8 @@ enum OfflineContextResolver {
                 // without an account scope it has nowhere to save and loads nothing.
                 let model = PlaylistContent(playlistID: context.id)
                 await model.load()
+                guard scope == AccountStore.shared.offlineScope else { throw CancellationError() }
+                try MusicProviderContext.shared.check(ticket)
                 guard model.detail != nil, !model.tracks.isEmpty || model.detail?.trackCount == 0 else {
                     throw URLError(.cannotLoadFromNetwork)
                 }
@@ -151,6 +161,11 @@ enum OfflineContextResolver {
         } catch {
             guard !Task.isCancelled else { throw CancellationError() }
             // Nothing online but something stored: the downloads beat an error.
+            // Re-validate first: the online attempt awaited, and the account
+            // or platform may have switched under it — stale downloads must
+            // not be served under the new account.
+            guard scope == AccountStore.shared.offlineScope else { throw CancellationError() }
+            try MusicProviderContext.shared.check(ticket)
             if !local.isEmpty { return (local, context.source) }
             throw error
         }

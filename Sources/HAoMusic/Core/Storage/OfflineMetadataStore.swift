@@ -81,6 +81,28 @@ actor OfflineMetadataStore {
         do {
             var kept = try await audio.metadataTrackIDs()
             for (scope, ids) in protectedTracks { kept[scope, default: []].formUnion(ids) }
+            // 03-F18: the caller only protects pending downloads and
+            // cached songs, so the live queue's lyrics and artwork used
+            // to be pruned five minutes after they were written. Union
+            // the playback session's queue, play-next list and current
+            // track under the current account scope here, on this side,
+            // instead of trusting every caller to pass them in.
+            // `PlayerService` and `AccountStore` are both MainActor, so
+            // read them from there; a missing session or scope simply
+            // protects nothing extra.
+            let live = await MainActor.run { () -> (scope: String?, ids: Set<Int>) in
+                guard let session = PlayerService.shared.playbackSession else {
+                    return (AccountStore.shared.offlineScope, [])
+                }
+                var ids = Set(session.queue.map(\.id))
+                ids.formUnion(session.orderedQueue.map(\.id))
+                ids.formUnion(session.playNext.map(\.id))
+                ids.insert(session.currentTrack.id)
+                return (AccountStore.shared.offlineScope, ids)
+            }
+            if let scope = live.scope, !live.ids.isEmpty {
+                kept[scope, default: []].formUnion(live.ids)
+            }
             var filesToKeep: [String: Set<String>] = [:]
             for (scope, ids) in kept {
                 let key = Self.key(scope)

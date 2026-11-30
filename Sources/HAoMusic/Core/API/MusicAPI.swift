@@ -794,16 +794,51 @@ enum MusicAPI {
     /// url-less result is returned instead of an empty one, so the caller
     /// can say why (its code/fee) rather than only that playback failed.
     /// Only when every tier errored is the last error thrown.
+    ///
+    /// Total budget for the whole official chain (15s): without it one
+    /// song can serially fire 4 requests (two tiers × songURLRetrying's
+    /// second attempt) at a 15s single-request timeout, pushing the first
+    /// sound minutes out on a slow network. When the budget runs out the
+    /// chain stops — a recorded refusal is returned as usual, otherwise
+    /// the last error is thrown — so the caller drops a tier or moves to
+    /// the unlock chain instead of waiting. The serial, first-wins order
+    /// is unchanged.
+    static let officialChainBudget: Duration = .seconds(15)
+
+    /// Caps one attempt at the remaining chain budget. Throws
+    /// `ChainTimeout` when the budget runs out.
+    private struct ChainTimeout: Error {}
+
+    private static func withChainBudget<T: Sendable>(_ duration: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: duration)
+                throw ChainTimeout()
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw CancellationError() }
+            return value
+        }
+    }
+
     static func preferredSongURL(ids: [Int], level: String, using client: MusicClient = .shared) async throws -> SongURLData? {
         var tiers = [level]
         if level != AudioQuality.standard.rawValue { tiers.append(AudioQuality.standard.rawValue) }
         var refused: SongURLData?
         var lastError: Error?
+        let deadline = ContinuousClock.now + Self.officialChainBudget
         for tier in tiers {
+            let remaining = deadline - ContinuousClock.now
+            guard remaining > .zero else { break }
             do {
-                guard let data = try await songURLRetrying(ids: ids, level: tier, using: client).first else { continue }
+                guard let data = try await withChainBudget(remaining, {
+                    try await songURLRetrying(ids: ids, level: tier, using: client)
+                }).first else { continue }
                 if let url = data.url, !url.isEmpty { return data }
                 if refused == nil { refused = data }
+            } catch is ChainTimeout {
+                break
             } catch {
                 if error is CancellationError { throw error }
                 lastError = error

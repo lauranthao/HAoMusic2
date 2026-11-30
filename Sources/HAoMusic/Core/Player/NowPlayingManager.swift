@@ -74,8 +74,25 @@ final class NowPlayingManager {
     /// Gives up the session: commands move to `MPRemoteCommandCenter.shared()`
     /// and the current metadata is republished on the default info center.
     private func fallBackToSharedCenters() {
-        guard session != nil, let player else { return }
-        session = nil
+        guard let session, let player else { return }
+        // 05-F15: unregister every target from the session's own command
+        // center before dropping the session. Whether the old center
+        // releases its targets when the session is released is system
+        // behaviour the code cannot prove — a leftover target would fire
+        // the old handler alongside the new one on the shared center —
+        // so do not rely on it. The session's center is ours alone, so
+        // removing all targets on it cannot disturb anyone else.
+        let oldCenter = session.remoteCommandCenter
+        for command in [
+            oldCenter.playCommand, oldCenter.pauseCommand,
+            oldCenter.togglePlayPauseCommand, oldCenter.nextTrackCommand,
+            oldCenter.previousTrackCommand, oldCenter.changePlaybackPositionCommand,
+            oldCenter.likeCommand, oldCenter.changeShuffleModeCommand,
+            oldCenter.changeRepeatModeCommand,
+        ] as [MPRemoteCommand] {
+            command.removeTarget(nil)
+        }
+        self.session = nil
         registerRemoteCommands(for: player)
         let rate = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         infoCenter.nowPlayingInfo = info.isEmpty ? nil : info
@@ -124,16 +141,28 @@ final class NowPlayingManager {
             return .success
         }
         center.nextTrackCommand.addTarget { [weak player] _ in
-            player?.next()
+            // 05-F13: report "nothing to do" instead of success when there
+            // is no track — the same guard play/pause already use.
+            guard let player, player.hasCurrentTrack else { return .noActionableNowPlayingItem }
+            player.next()
             return .success
         }
         center.previousTrackCommand.addTarget { [weak player] _ in
-            player?.previous()
+            // 05-F13: same guard as next, plus FM has no previous track
+            // (PlayerService.previous() returns immediately in FM mode),
+            // so report that instead of a silent success.
+            guard let player, player.hasCurrentTrack, !player.isFMMode else { return .noActionableNowPlayingItem }
+            player.previous()
             return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak player] event in
-            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            player?.seek(to: event.positionTime)
+            // 05-F13: with no current track there is no item to seek in —
+            // report failure instead of a silent success. hasCurrentTrack
+            // is the proxy available here; the AVPlayer itself is private
+            // to PlayerService.
+            guard let player, player.hasCurrentTrack,
+                  let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            player.seek(to: event.positionTime)
             return .success
         }
 

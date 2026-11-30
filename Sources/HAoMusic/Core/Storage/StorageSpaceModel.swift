@@ -71,7 +71,14 @@ final class StorageSpaceModel: ObservableObject {
                 #endif
                 await DownloadManager.shared.refreshCachedTracks()
                 message = String(localized: "歌曲缓存已清除")
-            default: return
+            // 03-F16: the storage UI offers no clear action for these two
+            // categories (downloads are managed from their own page,
+            // app data holds account data and must not be wiped here),
+            // so this branch is unreachable from the UI today. If a
+            // caller ever reaches it, say so instead of silently
+            // doing nothing.
+            default:
+                message = String(localized: "该类不支持在此清除")
             }
         } catch { message = String(localized: "缓存清除失败") }
         await reload(clearMessage: false)

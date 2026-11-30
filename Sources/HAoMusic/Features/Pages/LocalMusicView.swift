@@ -107,13 +107,14 @@ struct LocalMusicView: View {
             Button("移除", role: .destructive) { removePending() }
             Button("取消", role: .cancel) { pendingRemoval = [] }
         } message: {
-            Text("文件会从手机上删除。")
+            Text(removalMessage(for: pendingRemoval))
         }
         .alert("清空全部本地歌曲？", isPresented: $confirmClearAll) {
             Button("全部移除", role: .destructive) { clearAll() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("文件会从手机上删除。")
+            Text((store.importProgress != nil ? "正在导入，将取消剩余导入。\n" : "")
+                 + removalMessage(for: Set(store.tracks.map(\.id))))
         }
     }
 
@@ -205,6 +206,18 @@ struct LocalMusicView: View {
         .disabled(tracks.isEmpty)
     }
 
+    /// The tracks "全选" operates on: exactly the rows on screen right now.
+    /// Searching shows `searchedTracks` while the old code still selected
+    /// `sortedTracks` (the whole library), so a search for two songs and
+    /// "全选 → 移除" deleted everything. The albums/artists tabs show group
+    /// cards, not song rows, so there is no visible list to select there
+    /// and 全选 stays empty rather than silently taking the whole library.
+    private var selectionVisibleTracks: [Track] {
+        if isSearching { return searchedTracks }
+        guard tab == .songs else { return [] }
+        return sortedTracks
+    }
+
     private var selectionHeader: some View {
         HStack(spacing: Theme.Spacing.control) {
             Text("已选择 \(selectedIDs.count) 首")
@@ -213,15 +226,16 @@ struct LocalMusicView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             Spacer(minLength: Theme.Spacing.small)
-            let ids = Set(sortedTracks.map(\.id))
+            let ids = Set(selectionVisibleTracks.map(\.id))
             let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
             Button(allSelected ? String(localized: "取消全选") : String(localized: "全选")) {
                 selectedIDs = allSelected ? [] : ids
             }
             .keyboardShortcut("a", modifiers: .command)
             .accessibilityIdentifier("select-all-local-music")
+            .disabled(ids.isEmpty)
             Button("移除", role: .destructive) {
-                pendingRemoval = selectedIDs.intersection(ids)
+                pendingRemoval = selectedIDs.intersection(Set(store.tracks.map(\.id)))
                 confirmRemoval = true
             }
             .disabled(selectedIDs.isEmpty)
@@ -396,15 +410,41 @@ struct LocalMusicView: View {
     private func removePending() {
         let ids = pendingRemoval
         guard !ids.isEmpty else { return }
-        store.delete(ids: ids)
+        let note = movePlaybackOffDeletedTracks(ids)
+        let failed = store.delete(ids: ids)
         selectedIDs.subtract(ids)
         pendingRemoval = []
+        if !failed.isEmpty {
+            ToastCenter.shared.show("\(failed.count) 首未能删除，已保留在曲库")
+        } else if let note {
+            ToastCenter.shared.show(note)
+        }
     }
 
     private func clearAll() {
-        store.delete(ids: Set(store.tracks.map(\.id)))
+        // An import still running would write the just-cleared songs back:
+        // stop the batch first (its in-flight copy drops its file instead
+        // of appending), then delete. The confirm alert's message already
+        // says the import will be cancelled when one is running.
+        if store.importProgress != nil {
+            importTask?.cancel()
+            store.cancelImport()
+        }
+        // Every track in the queue is being deleted, so there is no next
+        // track to advance to: stop playback outright instead.
+        var note: String? = nil
+        if let current = player.currentTrack, LocalMusicStore.shared.isLocal(current.id) {
+            player.pause()
+            note = String(localized: "正在播放的歌曲已停止")
+        }
+        let failed = store.delete(ids: Set(store.tracks.map(\.id)))
         selectedIDs = []
         isSelecting = false
+        if !failed.isEmpty {
+            ToastCenter.shared.show("\(failed.count) 首未能删除，已保留在曲库")
+        } else if let note {
+            ToastCenter.shared.show(note)
+        }
     }
 
     private func startImport() {
@@ -436,7 +476,13 @@ struct LocalMusicView: View {
             parts.append("已导入 \(report.imported) 首")
         }
         if report.duplicates > 0 {
-            parts.append("\(report.duplicates) 首已存在")
+            if report.duplicateNames.isEmpty {
+                parts.append("\(report.duplicates) 首已存在")
+            } else {
+                let shown = report.duplicateNames.prefix(3).joined(separator: "、")
+                let extra = report.duplicateNames.count > 3 ? "等 \(report.duplicateNames.count) 首" : ""
+                parts.append("已存在：\(shown)\(extra)")
+            }
         }
         if !report.unsupported.isEmpty {
             parts.append("不支持：\(report.unsupported.joined(separator: "、"))")
@@ -450,6 +496,40 @@ struct LocalMusicView: View {
             ToastCenter.shared.show(parts.joined(separator: "；"))
         }
     }
+}
+
+/// If the track now playing is among the ids about to be deleted, move
+/// playback off it before the file goes: advance to the next track when
+/// that lands on a different song, otherwise pause. The file is deleted
+/// immediately afterwards, so a paused item must not be resumed onto a
+/// missing file — the caller toasts the returned note so the user knows
+/// playback moved or stopped. Returns nil when playback was untouched.
+/// (No lease like the download side exists for local files; whether an
+/// already-open AVPlayer item would have survived to the end of the song
+/// is a real-device question — see the W4 report.)
+private func movePlaybackOffDeletedTracks(_ ids: Set<Int>) -> String? {
+    let player = PlayerService.shared
+    guard let current = player.currentTrack,
+          ids.contains(current.id),
+          LocalMusicStore.shared.isLocal(current.id) else { return nil }
+    let before = current.id
+    player.next()
+    if player.currentTrack?.id != before {
+        return String(localized: "正在播放的歌曲已切到下一首")
+    }
+    player.pause()
+    return String(localized: "正在播放的歌曲已停止")
+}
+
+/// Confirm-dialog body for a deletion: the first few song names, so the
+/// user can see the scope instead of only a count, plus the warning that
+/// the files leave the phone.
+private func removalMessage(for ids: Set<Int>) -> String {
+    let names = LocalMusicStore.shared.tracks.filter { ids.contains($0.id) }.map(\.name)
+    guard !names.isEmpty else { return "文件会从手机上删除。" }
+    let shown = names.prefix(3).joined(separator: "、")
+    let extra = names.count > 3 ? "等 \(names.count) 首" : ""
+    return "\(shown)\(extra)\n文件会从手机上删除。"
 }
 
 private enum LocalMusicTab: String, CaseIterable, Identifiable {
@@ -620,12 +700,18 @@ private struct LocalMusicRecentView: View {
         #endif
         .alert("移除这首本地歌曲？", isPresented: $confirmRemoval) {
             Button("移除", role: .destructive) {
-                store.delete(ids: pendingRemoval)
+                let note = movePlaybackOffDeletedTracks(pendingRemoval)
+                let failed = store.delete(ids: pendingRemoval)
                 pendingRemoval = []
+                if !failed.isEmpty {
+                    ToastCenter.shared.show("\(failed.count) 首未能删除，已保留在曲库")
+                } else if let note {
+                    ToastCenter.shared.show(note)
+                }
             }
             Button("取消", role: .cancel) { pendingRemoval = [] }
         } message: {
-            Text("文件会从手机上删除。")
+            Text(removalMessage(for: pendingRemoval))
         }
     }
 }
@@ -729,12 +815,18 @@ private struct LocalMusicGroupView: View {
         #endif
         .alert("移除这首本地歌曲？", isPresented: $confirmRemoval) {
             Button("移除", role: .destructive) {
-                store.delete(ids: pendingRemoval)
+                let note = movePlaybackOffDeletedTracks(pendingRemoval)
+                let failed = store.delete(ids: pendingRemoval)
                 pendingRemoval = []
+                if !failed.isEmpty {
+                    ToastCenter.shared.show("\(failed.count) 首未能删除，已保留在曲库")
+                } else if let note {
+                    ToastCenter.shared.show(note)
+                }
             }
             Button("取消", role: .cancel) { pendingRemoval = [] }
         } message: {
-            Text("文件会从手机上删除。")
+            Text(removalMessage(for: pendingRemoval))
         }
     }
 }

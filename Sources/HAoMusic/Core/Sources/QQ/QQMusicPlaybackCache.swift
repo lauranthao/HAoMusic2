@@ -49,6 +49,13 @@ actor QQMusicPlaybackCache<Value: Sendable> {
     func removeAll() {
         entries.removeAll()
     }
+
+    /// Drops only the entries whose key matches, e.g. one song's vkey
+    /// entries by songmid. In-flight requests for a dropped key are not
+    /// cancelled; a fresh request after the drop starts a new one.
+    func remove(matching predicate: (String) -> Bool) {
+        entries = entries.filter { !predicate($0.key) }
+    }
 }
 
 /// 最近一次验证可用的 QQ 音频 CDN 节点。命中时只探测这一个节点，失效再并发探测全部候选。
