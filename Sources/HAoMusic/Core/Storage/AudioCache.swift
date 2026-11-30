@@ -63,8 +63,10 @@ struct AudioCacheMetadata: Codable, Equatable, Sendable {
     /// Which account this copy was cached for (03-F01). Nil on files
     /// written before scoping existed: those stay readable as legacy,
     /// unscoped copies and never match a scoped lookup.
-    let accountScope: String? = nil
-    let provider: String? = nil
+    /// `var` (not `let`): a defaulted `let` is NOT a memberwise-init
+    /// parameter, so the call sites below could not pass these in.
+    var accountScope: String? = nil
+    var provider: String? = nil
 }
 
 struct AudioCacheEntry: Sendable {
@@ -80,8 +82,8 @@ struct AudioCacheWriteSession: Sendable {
     let requestedQuality: String
     let servedQuality: String?
     let source: AudioCacheSource
-    let accountScope: String? = nil
-    let provider: String? = nil
+    var accountScope: String? = nil
+    var provider: String? = nil
 }
 
 enum AudioCacheCommitResult: Sendable {
