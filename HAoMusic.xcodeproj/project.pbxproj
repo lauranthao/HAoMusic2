@@ -1091,8 +1091,8 @@
 			path = Sources/HAoMusic;
 			sourceTree = "<group>";
 		};
-		518DA81DB9B99529C0C0AEBE = {isa = PBXGroup; children = (44D2CCE54A66785CB310A187, 2F3A6B1E78F896718625FF06,); sourceTree = "<group>"; };
-		2F3A6B1E78F896718625FF06 = {isa = PBXGroup; children = (D158EB2F11B83701EF3B5B87,); name = Products; sourceTree = "<group>"; };
+		518DA81DB9B99529C0C0AEBE = {isa = PBXGroup; children = (44D2CCE54A66785CB310A187, 2F3A6B1E78F896718625FF06, F482827E0A3CF8FC5F8C5999, 2757B16DD07E3715BD6DBD58,); sourceTree = "<group>"; };
+		2F3A6B1E78F896718625FF06 = {isa = PBXGroup; children = (D158EB2F11B83701EF3B5B87, E22026BF4A4E645E542E1141,); name = Products; sourceTree = "<group>"; };
 		2CA334F3868EA2CA6A3FC9A2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicProvider.swift; sourceTree = "<group>"; };
 		B057CC29FD427704527BA1FE = {isa = PBXBuildFile; fileRef = 2CA334F3868EA2CA6A3FC9A2; };
 		C899DE7D81DF6ABB4F22DFB4 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAccountManager.swift; sourceTree = "<group>"; };
@@ -1499,6 +1499,10 @@
 					47D110BD895045A1925BB671 = {
 						CreatedOnToolsVersion = 26.0;
 					};
+					BB70614DA88700A4D23B205D = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = 47D110BD895045A1925BB671;
+					};
 				};
 			};
 			buildConfigurationList = 7EF2517A8FE63F4681EC5EEA;
@@ -1516,6 +1520,7 @@
 			projectRoot = "";
 			targets = (
 				47D110BD895045A1925BB671,
+				BB70614DA88700A4D23B205D,
 			);
 		};
 		969595A508627F35A110362C = {
@@ -1704,6 +1709,163 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		BB70614DA88700A4D23B205D = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E1D845562CA5121044065CC5;
+			buildPhases = (
+				EE5ADDCD9734BA58B304A70C,
+				6065EEBC646D4B2E78ABD8D0,
+				D14ABF24F3B17C23E0BF35F8,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				22C076DA554D4B9C4171C197,
+			);
+			name = HAoMusicTests;
+			productName = HAoMusicTests;
+			productReference = E22026BF4A4E645E542E1141;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		E22026BF4A4E645E542E1141 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HAoMusicTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EE5ADDCD9734BA58B304A70C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5ECF336A7E3ED19CE0EC7D3A,
+				1AFF3394A026737C247D5995,
+				F2E9FF71B738B0A6F40B2444,
+				57D67D33006C16B389E2EDB6,
+				1FC547F3B9C6C746DE02F1BE,
+				99DE60BE5CBE7626FC42B3CD,
+				3A922AC0B4D407DE479910C2,
+				890481B9CEF95EFF24AF9581,
+				ACBF2D1272F9EB7E6C19A207,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6065EEBC646D4B2E78ABD8D0 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				323D3795444DCE962F9D5C89,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D14ABF24F3B17C23E0BF35F8 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E1D845562CA5121044065CC5 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A6601CE79A298EE4D7A446EE,
+				E2F4214ADD9292EDC26F9E6E,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A6601CE79A298EE4D7A446EE = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.haostudio.music.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES_WITH_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HAoMusic.app/HAoMusic";
+			};
+			name = Debug;
+		};
+		E2F4214ADD9292EDC26F9E6E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.haostudio.music.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES_WITH_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HAoMusic.app/HAoMusic";
+			};
+			name = Release;
+		};
+		22C076DA554D4B9C4171C197 = {isa = PBXTargetDependency; target = 47D110BD895045A1925BB671; targetProxy = EDDC0684CF1220FDB374A783; };
+		EDDC0684CF1220FDB374A783 = {isa = PBXContainerItemProxy; containerPortal = 181B021210331D736ECB540F; proxyType = 1; remoteGlobalIDString = 47D110BD895045A1925BB671; remoteInfo = HAoMusic; };
+		F482827E0A3CF8FC5F8C5999 = {
+			isa = PBXGroup;
+			children = (
+				2EEAD7EC2F506D32F13F31B8,
+			);
+			name = Tests;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		2EEAD7EC2F506D32F13F31B8 = {
+			isa = PBXGroup;
+			children = (
+				1719EBDAA458AE118CD89FFE,
+				CA89BC1A18CA4BFE690FEEE7,
+				0F1419CCB8C73B45F3C41479,
+				79990372306A93BAC0916248,
+				ABCEC018C180D8E61E96AB9A,
+				00D05148458D66AB75A194E6,
+				70017907E615E6D4BBE26E34,
+				7AA7E9161884AA99B10615C7,
+				01EC19254935E0BDEC334CDC,
+			);
+			path = HAoMusicTests;
+			sourceTree = "<group>";
+		};
+		2757B16DD07E3715BD6DBD58 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/iPhoneOS.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
+		323D3795444DCE962F9D5C89 = {isa = PBXBuildFile; fileRef = 2757B16DD07E3715BD6DBD58; };
+		1719EBDAA458AE118CD89FFE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnblockMatchTests.swift; sourceTree = "<group>"; };
+		5ECF336A7E3ED19CE0EC7D3A = {isa = PBXBuildFile; fileRef = 1719EBDAA458AE118CD89FFE; };
+		CA89BC1A18CA4BFE690FEEE7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnblockFailureMemoryTests.swift; sourceTree = "<group>"; };
+		1AFF3394A026737C247D5995 = {isa = PBXBuildFile; fileRef = CA89BC1A18CA4BFE690FEEE7; };
+		0F1419CCB8C73B45F3C41479 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHelpers.swift; sourceTree = "<group>"; };
+		F2E9FF71B738B0A6F40B2444 = {isa = PBXBuildFile; fileRef = 0F1419CCB8C73B45F3C41479; };
+		79990372306A93BAC0916248 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSessionTests.swift; sourceTree = "<group>"; };
+		57D67D33006C16B389E2EDB6 = {isa = PBXBuildFile; fileRef = 79990372306A93BAC0916248; };
+		ABCEC018C180D8E61E96AB9A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCacheKeyTests.swift; sourceTree = "<group>"; };
+		1FC547F3B9C6C746DE02F1BE = {isa = PBXBuildFile; fileRef = ABCEC018C180D8E61E96AB9A; };
+		00D05148458D66AB75A194E6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadResumeTests.swift; sourceTree = "<group>"; };
+		99DE60BE5CBE7626FC42B3CD = {isa = PBXBuildFile; fileRef = 00D05148458D66AB75A194E6; };
+		70017907E615E6D4BBE26E34 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSwitchTests.swift; sourceTree = "<group>"; };
+		3A922AC0B4D407DE479910C2 = {isa = PBXBuildFile; fileRef = 70017907E615E6D4BBE26E34; };
+		7AA7E9161884AA99B10615C7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimerTests.swift; sourceTree = "<group>"; };
+		890481B9CEF95EFF24AF9581 = {isa = PBXBuildFile; fileRef = 7AA7E9161884AA99B10615C7; };
+		01EC19254935E0BDEC334CDC = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingRateTests.swift; sourceTree = "<group>"; };
+		ACBF2D1272F9EB7E6C19A207 = {isa = PBXBuildFile; fileRef = 01EC19254935E0BDEC334CDC; };
 	};
 	rootObject = 181B021210331D736ECB540F;
 }

@@ -29,6 +29,19 @@ workflows:
               -destination 'generic/platform=iOS Simulator' \
               CODE_SIGNING_ALLOWED=NO \
               build
+    - script@1:
+        title: Run unit tests (simulator)
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -e
+            xcodebuild -project HAoMusic.xcodeproj \
+              -scheme HAoMusic \
+              -configuration Debug \
+              -sdk iphonesimulator \
+              -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+              CODE_SIGNING_ALLOWED=NO \
+              test
   ipa:
     meta:
       bitrise.io:

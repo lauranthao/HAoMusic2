@@ -101,6 +101,14 @@ final class SleepTimer: ObservableObject {
         restorePersistedTimer()
     }
 
+    deinit {
+        #if os(iOS)
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+        #endif
+    }
+
     func schedule(afterMinutes minutes: Int) {
         precondition(minutes > 0, "Sleep timer duration must be positive")
 
