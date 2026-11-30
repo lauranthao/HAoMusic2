@@ -49,7 +49,7 @@ struct PlaylistDetailView: View {
     private var isSearching: Bool { TrackSearch.query(model.filter) != nil }
 
     var body: some View {
-        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: Theme.Spacing.section) {
+        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: Theme.Spacing.group) {
             headerContent
         } rows: { layout in
             trackList(model.filteredTracks, layout: layout)
@@ -172,7 +172,7 @@ struct PlaylistDetailView: View {
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
+                .padding(.vertical, Theme.Layout.emptyStateInset)
         } else if model.tracks.count < detail.trackCount {
             Text("已载入 \(model.tracks.count)/\(detail.trackCount) 首")
                 .font(Theme.Typography.caption)

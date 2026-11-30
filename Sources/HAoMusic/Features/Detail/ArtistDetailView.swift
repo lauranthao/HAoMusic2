@@ -29,7 +29,7 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
-        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: Theme.Spacing.section) {
+        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: Theme.Spacing.group) {
             VStack(alignment: .leading, spacing: isCompact ? Theme.Spacing.component : Theme.Spacing.section) {
                 if let artist {
                     if isCompact {

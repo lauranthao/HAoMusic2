@@ -64,7 +64,7 @@ struct AlbumDetailView: View {
     }
 
     private var onlineContent: some View {
-        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: Theme.Spacing.section) {
+        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: Theme.Spacing.group) {
             if let album {
                 if isCompact {
                     compactHeader(album)
@@ -105,13 +105,13 @@ struct AlbumDetailView: View {
                             .font(Theme.Typography.secondary)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 32)
+                            .padding(.vertical, Theme.Layout.emptyStateInset)
                     } else if displayedTracks.isEmpty {
                         Text("没有匹配的歌曲")
                             .font(Theme.Typography.secondary)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 32)
+                            .padding(.vertical, Theme.Layout.emptyStateInset)
                     }
                 }
                 if !otherAlbums.isEmpty {

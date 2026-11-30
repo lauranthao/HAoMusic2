@@ -13,7 +13,7 @@ struct FeatureCard: View {
         ZStack(alignment: .bottomLeading) {
             if let coverURL {
                 CachedAsyncImage(url: coverURL)
-                    .frame(width: 230, height: 132)
+                    .frame(width: 280, height: 160)
                 LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.68)],
                                startPoint: .top, endPoint: .bottom)
             } else {
@@ -25,18 +25,18 @@ struct FeatureCard: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                 ZStack {
                     Image(systemName: icon)
-                        .font(.system(size: 22, weight: .medium))
+                        .font(.system(size: 26, weight: .medium))
                         .foregroundStyle(.white)
                     if showsDate {
                         Text("\(Calendar.current.component(.day, from: .now))")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                             .offset(y: 3)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Text(title)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
                 // Subtitles were marketing copy ("根据你的口味生成" and
                 // friends) — cut. Only factual text stays, so the card
@@ -52,7 +52,7 @@ struct FeatureCard: View {
             .padding(Theme.Spacing.component)
             .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
         }
-        .frame(width: 230, height: 132)
+        .frame(width: 280, height: 160)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
@@ -70,6 +70,9 @@ struct CoverCardBody: View {
     var playCount: Int = 0
     var size: CGFloat = Theme.Layout.cardSize
     var titleLineLimit = 2
+    /// Home shelves pass `Theme.Typography.homeCardTitle` (20pt); every
+    /// other caller keeps the 17pt default.
+    var titleFont: Font = Theme.Typography.cardTitle
     var onPlay: (() -> Void)?
 
     @State private var isHovering = false
@@ -97,7 +100,7 @@ struct CoverCardBody: View {
                 }
 
             Text(title)
-                .font(Theme.Typography.cardTitle)
+                .font(titleFont)
                 .lineLimit(titleLineLimit)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
@@ -142,7 +145,7 @@ struct SongRowsSkeleton: View {
             ForEach(0..<rows, id: \.self) { _ in
                 HStack(spacing: Theme.Spacing.control) {
                     SkeletonView(cornerRadius: Theme.Radius.small)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                         SkeletonView(cornerRadius: Theme.Radius.badge)
                             .frame(width: 160, height: 12)
@@ -153,9 +156,9 @@ struct SongRowsSkeleton: View {
                 }
                 .padding(.horizontal, Theme.Spacing.small)
                 #if os(iOS)
-                .frame(height: 64)
+                .frame(height: 68)
                 #else
-                .frame(height: 52)
+                .frame(height: 56)
                 #endif
             }
         }

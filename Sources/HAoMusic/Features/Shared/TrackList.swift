@@ -9,9 +9,12 @@ enum TrackRowStyle {
     case compact
 
     /// One row height for every style:
-    /// 64pt compact, 52pt desktop. Album rows used to be shorter (50 / 46)
+    /// 68pt compact, 56pt desktop. Album rows used to be shorter (50 / 46)
     /// for the same two-line content.
-    var desktopRowHeight: CGFloat { 52 }
+    /// Mirrored by HomeToplistsSection.chartRowHeight and SongRowsSkeleton:
+    /// change those in the same commit, or the home chart cards (reserved
+    /// height) and the song-row skeletons drift from real rows.
+    var desktopRowHeight: CGFloat { 56 }
 }
 
 enum RecommendationContext {
@@ -50,8 +53,8 @@ struct TrackRow: View {
     @Environment(\.openDestination) private var openDestination
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @ScaledMetric(relativeTo: .body) private var trackArtworkSize: CGFloat = 48
-    @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = 64
+    @ScaledMetric(relativeTo: .body) private var trackArtworkSize: CGFloat = 52
+    @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = 68
     // Native cells retain this view graph when rebound to another song. Scope
     // transient state and asynchronous completions to the song they belong to.
     @State private var hoveredTrackID: Int?

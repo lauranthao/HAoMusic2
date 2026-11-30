@@ -6,7 +6,7 @@ import UIKit
 #if os(iOS)
 // MARK: - iOS Library View
 
-/// 我的 page: a compact glass profile card on top, then quick-access
+/// 我的 page: a large glass profile card on top, then quick-access
 /// tiles, a recent-plays shelf and list-style created playlists.
 struct IOSLibraryView: View {
     @Binding var showLogin: Bool
@@ -141,9 +141,9 @@ struct IOSLibraryView: View {
                 if account.isLoggedIn {
                     Button(role: .destructive) { logout() } label: {
                         Text("退出登录")
-                            .font(Theme.Typography.secondary.weight(.medium))
+                            .font(Theme.Typography.body.weight(.medium))
                             .foregroundStyle(Theme.destructive)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 52)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, Theme.Layout.contentInset)
@@ -187,21 +187,21 @@ struct IOSLibraryView: View {
     }
 
     private func profileCard(profile: UserProfile) -> some View {
-        HStack(spacing: Theme.Spacing.small) {
+        HStack(spacing: Theme.Spacing.component) {
             Button { presentSettingsSheet() } label: {
                 HStack(spacing: Theme.Spacing.component) {
                     if let avatarURL = profile.avatarUrl {
                         CachedAsyncImage(url: avatarURL.resizedImageURL(256))
-                            .frame(width: 56, height: 56)
+                            .frame(width: 72, height: 72)
                             .clipShape(Circle())
                     } else {
                         Image(systemName: "person.crop.circle.fill")
-                            .font(.system(size: 56))
+                            .font(.system(size: 72))
                             .foregroundStyle(.tertiary)
                     }
                     VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                         Text(profile.nickname)
-                            .font(Theme.Typography.cardTitle)
+                            .font(Theme.Typography.detailTitle)
                             .lineLimit(1)
                         Text("\(account.provider.name) · \(account.userPlaylists.count) 个歌单")
                             .font(Theme.Typography.secondary)
@@ -210,7 +210,7 @@ struct IOSLibraryView: View {
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .contentShape(Rectangle())
@@ -241,7 +241,7 @@ struct IOSLibraryView: View {
         HStack(spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text("登录\(account.provider.name)")
-                    .font(Theme.Typography.cardTitle)
+                    .font(Theme.Typography.sectionTitle)
                 Text("同步我喜欢的音乐、歌单与收藏")
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
@@ -282,7 +282,7 @@ struct IOSLibraryView: View {
                 openDestination(.localMusic)
             }
         }
-        .padding(.vertical, Theme.Spacing.small)
+        .padding(.vertical, Theme.Spacing.component)
         .compatGlass(in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
     }
 
@@ -290,11 +290,14 @@ struct IOSLibraryView: View {
         Button(action: action) {
             HStack(spacing: Theme.Spacing.tight) {
                 Image(systemName: icon)
+                    .font(Theme.Typography.body.weight(.medium))
                 Text(title)
-                Text("\(count)").monospacedDigit()
+                    .font(Theme.Typography.body.weight(.medium))
+                Text("\(count)")
+                    .font(Theme.Typography.body.weight(.bold))
+                    .monospacedDigit()
             }
-            .font(Theme.Typography.secondary.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 56)
         }
         .buttonStyle(.plain)
     }
@@ -319,17 +322,17 @@ struct IOSLibraryView: View {
 
     private func quickCell(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: Theme.Spacing.small) {
+            VStack(spacing: Theme.Spacing.control) {
                 Image(systemName: icon)
-                    .font(.system(size: 20))
+                    .font(.system(size: 26))
                     .foregroundStyle(.primary)
-                    .frame(width: 48, height: 48)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                    .frame(width: 60, height: 60)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
                 Text(title)
-                    .font(Theme.Typography.secondary)
+                    .font(Theme.Typography.body.weight(.medium))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 92)
+            .frame(maxWidth: .infinity, minHeight: 108)
             .compatGlass(interactive: true, in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -354,7 +357,7 @@ struct IOSLibraryView: View {
     private func recentCard(track: Track) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(256))
-                .frame(width: 104, height: 104)
+                .frame(width: 128, height: 128)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
@@ -368,7 +371,7 @@ struct IOSLibraryView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 104, alignment: .leading)
+        .frame(width: 128, alignment: .leading)
     }
 
     private func loadRecents() async {
@@ -389,7 +392,7 @@ struct IOSLibraryView: View {
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     HStack(spacing: Theme.Spacing.small) {
                         CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
-                            .frame(width: 48, height: 48)
+                            .frame(width: 56, height: 56)
                             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
@@ -397,10 +400,10 @@ struct IOSLibraryView: View {
                             )
                         VStack(alignment: .leading, spacing: 1) {
                             Text(playlist.name)
-                                .font(Theme.Typography.secondary)
+                                .font(Theme.Typography.trackTitle)
                                 .lineLimit(1)
                             Text("\(playlist.trackCount) 首")
-                                .font(Theme.Typography.caption)
+                                .font(Theme.Typography.secondary)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
@@ -410,7 +413,7 @@ struct IOSLibraryView: View {
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
-                    .padding(.vertical, Theme.Spacing.small)
+                    .padding(.vertical, Theme.Spacing.control)
                 }
                 .buttonStyle(.plain)
                 if index < playlists.count - 1 {
@@ -464,14 +467,14 @@ struct IOSLibraryView: View {
                     NavigationLink(value: Destination.artist(artist.id)) {
                         VStack(spacing: Theme.Spacing.small) {
                             CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
-                                .frame(width: 100, height: 100)
+                                .frame(width: 120, height: 120)
                                 .clipShape(Circle())
                                 .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                             Text(artist.name)
-                                .font(Theme.Typography.caption.weight(.medium))
+                                .font(Theme.Typography.secondary.weight(.medium))
                                 .lineLimit(1)
                         }
-                        .frame(width: 100)
+                        .frame(width: 120)
                     }
                     .buttonStyle(.interactiveCard)
                 }
@@ -508,16 +511,16 @@ struct LibrarySectionView: View {
                         NavigationLink(value: Destination.playlist(playlist.id)) {
                             HStack(spacing: Theme.Spacing.small) {
                                 CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
-                                    .frame(width: 48, height: 48)
+                                    .frame(width: 56, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
                                         .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(playlist.name)
-                                        .font(Theme.Typography.secondary)
+                                        .font(Theme.Typography.trackTitle)
                                         .lineLimit(1)
                                     Text("\(playlist.trackCount) 首")
-                                        .font(Theme.Typography.caption)
+                                        .font(Theme.Typography.secondary)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
                                 }
@@ -527,7 +530,7 @@ struct LibrarySectionView: View {
                                     .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
-                            .padding(.vertical, Theme.Spacing.small)
+                            .padding(.vertical, Theme.Spacing.control)
                         }
                         .buttonStyle(.plain)
                     }

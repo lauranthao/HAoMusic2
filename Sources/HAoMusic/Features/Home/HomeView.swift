@@ -31,6 +31,22 @@ struct HomeView: View {
     /// column (see songColumnShelf). Same fallback.
     @State private var songShelfWidth: CGFloat = 0
 
+    /// Home-only enlarged metrics (W1 visual leg): 28pt section titles
+    /// and 20pt cover titles need a little more room than the shared
+    /// Theme tokens reserve, and sections sit further apart. macOS
+    /// already uses the larger spacing / row values, so only iOS moves.
+    #if os(iOS)
+    private static let homeSectionSpacing: CGFloat = 28
+    private static let homeCoverShelfHeight: CGFloat = 224
+    private static let homeArtistShelfHeight: CGFloat = 190
+    #else
+    private static let homeSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+    private static let homeCoverShelfHeight: CGFloat = 232
+    private static let homeArtistShelfHeight: CGFloat = Theme.Layout.artistShelfHeight
+    #endif
+    /// Text under a home cover card: 20pt title + 13pt subtitle + gaps.
+    private static let homeCoverCardTextHeight: CGFloat = 64
+
     var body: some View {
         if account.provider == .qishui {
             QishuiHomeView()
@@ -90,21 +106,21 @@ struct HomeView: View {
         // the VStack's own contentInset padding), the feature-card row
         // plus one shelf per loaded section (recommend / radar /
         // toplists / recents / new albums / artists).
-        VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+        VStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
             // Greeting placeholder: avatar circle + two text lines, the
             // same shape as HomeGreetingHeader.
             HStack(spacing: Theme.Spacing.control) {
                 SkeletonView(cornerRadius: Theme.Radius.large)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 56, height: 56)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     SkeletonView(cornerRadius: Theme.Radius.badge)
                         .frame(width: 120, height: 34)
                     SkeletonView(cornerRadius: Theme.Radius.badge)
-                        .frame(width: 80, height: 16)
+                        .frame(width: 100, height: 20)
                 }
             }
-            // Featured card placeholder: the same 160pt footprint as
+            // Featured card placeholder: the same 300pt footprint as
             // FeaturedCard; the width matches the real card via the shared
             // insets, so loading swaps into content without a jump.
             FeaturedCardSkeleton()
@@ -112,16 +128,16 @@ struct HomeView: View {
                 HStack(spacing: Theme.Spacing.component) {
                     ForEach(0..<3, id: \.self) { _ in
                         SkeletonView(cornerRadius: Theme.Radius.large)
-                            .frame(width: 230, height: 132)
+                            .frame(width: 280, height: 160)
                     }
                 }
             }
-            SkeletonShelf()
-            SkeletonShelf()
-            SkeletonShelf()
-            SkeletonShelf()
-            SkeletonShelf()
-            SkeletonShelf()
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
         }
         .padding(.top, Theme.Layout.pageTopPadding)
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -130,7 +146,7 @@ struct HomeView: View {
     }
 
     private var loadedBody: some View {
-        LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+        LazyVStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
             let isNetease = account.provider == .netease
             greetingHeader
             featuredSection
@@ -145,7 +161,7 @@ struct HomeView: View {
             }
 
             if isNetease, !model.recommendPlaylists.isEmpty {
-                Shelf(title: "推荐歌单", rowHeight: Theme.Layout.coverShelfHeight) {
+                Shelf(title: "推荐歌单", rowHeight: Self.homeCoverShelfHeight, largeTitle: true) {
                     ForEach(Array(model.recommendPlaylists.prefix(12).enumerated()), id: \.element.id) { index, playlist in
                         playlistCard(playlist)
                             .staggeredAppearance(index: index, id: "home-rec-\(playlist.id)")
@@ -154,14 +170,15 @@ struct HomeView: View {
             }
 
             if isNetease, !model.radarPlaylists.isEmpty {
-                Shelf(title: "雷达歌单", rowHeight: Theme.Layout.coverShelfHeight) {
+                Shelf(title: "雷达歌单", rowHeight: Self.homeCoverShelfHeight, largeTitle: true) {
                     ForEach(model.radarPlaylists) { radar in
                         NavigationLink(value: Destination.radarPlaylist(radar.id)) {
                             CoverCardBody(
                                 coverURL: radar.coverURL?.resizedImageURL(384),
                                 title: radar.title,
                                 subtitle: radar.subtitle,
-                                titleLineLimit: Theme.Layout.shelfTitleLineLimit
+                                titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                                titleFont: Theme.Typography.homeCardTitle
                             ) {
                                 playPlaylist(radar.id)
                             }
@@ -204,14 +221,16 @@ struct HomeView: View {
                 // fitted card size, not from coverShelfHeight (which assumes
                 // 160pt cards): on a phone the cards are ~106pt, so the old
                 // height left ~110pt of blank space under the shelf
-                // (chen 2026-11-27). The width is measured in the
-                // background so the section sizes itself — no GeometryReader
-                // child to pin a height for.
+                // (chen 2026-11-27). W1 floors the card at 160pt, so the
+                // shelf reads at the same size as 推荐歌单 / 雷达歌单;
+                // the text height is the home 20pt-title height. The width
+                // is measured in the background so the section sizes
+                // itself — no GeometryReader child to pin a height for.
                 let width = newAlbumsWidth > 0 ? newAlbumsWidth : Platform.screenWidth
-                let size = Theme.Layout.fittedShelfCardSize(availableWidth: width, leadingInset: Theme.Layout.contentInset)
-                let twoRowHeight = (size + Theme.Layout.coverCardTextHeight) * 2 + Theme.Spacing.component
+                let size = max(160, Theme.Layout.fittedShelfCardSize(availableWidth: width, leadingInset: Theme.Layout.contentInset))
+                let twoRowHeight = (size + Self.homeCoverCardTextHeight) * 2 + Theme.Spacing.component
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "新碟上架")
+                    SectionHeader(title: "新碟上架", largeTitle: true)
                         .padding(.horizontal, Theme.Layout.contentInset)
                     SectionShelfScroll(rowHeight: twoRowHeight) {
                         ForEach(0..<(model.newAlbums.count + 1) / 2, id: \.self) { column in
@@ -233,9 +252,9 @@ struct HomeView: View {
             }
 
             if isNetease, !model.topArtists.isEmpty {
-                Shelf(title: "推荐歌手", rowHeight: Theme.Layout.artistShelfHeight) {
+                Shelf(title: "推荐歌手", rowHeight: Self.homeArtistShelfHeight, largeTitle: true) {
                     ForEach(model.topArtists) { artist in
-                        ArtistCard(artist: artist) {
+                        ArtistCard(artist: artist, size: 160) {
                             openDestination(.artist(artist.id))
                         }
                     }
@@ -284,7 +303,7 @@ struct HomeView: View {
         Group {
             if let playlist = featuredPlaylist {
                 FeaturedCard(
-                    coverURL: playlist.coverURL?.resizedImageURL(384),
+                    coverURL: playlist.coverURL?.resizedImageURL(768),
                     title: playlist.name,
                     subtitle: playlist.copywriter,
                     onPlay: { playPlaylist(playlist.id) },
@@ -315,7 +334,7 @@ struct HomeView: View {
             if account.isLoggedIn, account.provider != .qq,
                model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "最近播放") {
+                    SectionHeader(title: "最近播放", largeTitle: true) {
                         openDestination(.recents)
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
@@ -336,7 +355,7 @@ struct HomeView: View {
     /// Logged-in daily picks on QQ （每日 30 首） / KuGou / Bodian （每日推荐）.
     private var dailySection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: account.provider == .qq ? "每日 30 首" : "每日推荐")
+            SectionHeader(title: account.provider == .qq ? "每日 30 首" : "每日推荐", largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             songColumnShelf(tracks: Array(model.dailySongs.prefix(30)), rowsPerColumn: 3)
         }
@@ -418,7 +437,8 @@ struct HomeView: View {
                 title: playlist.name,
                 subtitle: playlist.copywriter,
                 playCount: playlist.playCount,
-                titleLineLimit: Theme.Layout.shelfTitleLineLimit
+                titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                titleFont: Theme.Typography.homeCardTitle
             ) {
                 playPlaylist(playlist.id)
             }
@@ -433,7 +453,8 @@ struct HomeView: View {
                 title: album.name,
                 subtitle: album.artistName,
                 size: size,
-                titleLineLimit: Theme.Layout.shelfTitleLineLimit
+                titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                titleFont: Theme.Typography.homeCardTitle
             ) {
                 Task {
                     if let detail = try? await MusicAPI.album(id: album.id) {
@@ -477,7 +498,7 @@ struct HomeView: View {
     /// horizontally like the other song shelves. The header opens the full list.
     private var trendingSection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "近期热播") {
+            SectionHeader(title: "近期热播", largeTitle: true) {
                 openDestination(.trending(model.trendingSongs))
             }
             .padding(.horizontal, Theme.Layout.contentInset)
@@ -487,7 +508,7 @@ struct HomeView: View {
 
     private var regionalSection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "地区热门")
+            SectionHeader(title: "地区热门", largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.small) {
@@ -523,7 +544,7 @@ struct HomeView: View {
 
     private var likedArtistSection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "喜欢的歌手推荐")
+            SectionHeader(title: "喜欢的歌手推荐", largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             if model.likedArtistLoading && model.likedArtistSongs.isEmpty {
                 SongRowsSkeleton()

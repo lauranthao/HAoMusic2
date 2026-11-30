@@ -285,8 +285,9 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @StateObject private var history = SearchHistory.shared
     @State private var searchText: String = ""
-    /// Suggestion-row artwork, the same 48pt as a TrackRow (TrackList.swift).
-    @ScaledMetric(relativeTo: .body) private var suggestionArtworkSize: CGFloat = 48
+    /// Suggestion-row artwork, deliberately larger than the 52pt TrackRow
+    /// artwork (TrackList.swift) so suggestion rows read at a glance.
+    @ScaledMetric(relativeTo: .body) private var suggestionArtworkSize: CGFloat = 56
 
     init(query: String) {
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -408,6 +409,7 @@ struct SearchView: View {
             }
         }
         .pickerStyle(.segmented)
+        .controlSize(.large)
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
         .padding(.top, Theme.Layout.pageTopPadding)
@@ -420,12 +422,12 @@ struct SearchView: View {
                     HStack {
                         SectionHeader(title: "搜索记录")
                         Button("清除") { history.clear() }
-                            .font(Theme.Typography.secondary)
+                            .font(Theme.Typography.body.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: Theme.Spacing.small) {
+                        HStack(spacing: Theme.Spacing.control) {
                             Spacer().frame(width: Theme.Layout.contentInset - 8)
                             ForEach(history.records, id: \.self) { record in
                                 HistoryChip(record: record,
@@ -436,7 +438,7 @@ struct SearchView: View {
                             }
                             Spacer().frame(width: Theme.Layout.contentInset - 8)
                         }
-                        .padding(.vertical, Theme.Spacing.micro)
+                        .padding(.vertical, Theme.Spacing.small)
                     }
                     .shelfEdgeClip()
                 }
@@ -471,26 +473,26 @@ struct SearchView: View {
                     Button { runSearch(word) } label: {
                         HStack(spacing: Theme.Spacing.control) {
                             Text("\(index + 1)")
-                                .font(Theme.Typography.secondary.weight(.semibold))
+                                .font(.system(size: 20, weight: .bold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 20, alignment: .leading)
+                                .frame(width: 28, alignment: .leading)
                             Text(word)
-                                .font(Theme.Typography.body)
+                                .font(Theme.Typography.body.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, Theme.Layout.contentInset)
-                        .padding(.vertical, Theme.Spacing.small)
+                        .padding(.vertical, Theme.Spacing.control)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     if index < model.hotWords.count - 1 {
                         Divider()
-                            .padding(.leading, Theme.Layout.contentInset + 20 + Theme.Spacing.control)
+                            .padding(.leading, Theme.Layout.contentInset + 28 + Theme.Spacing.control)
                     }
                 }
             }
@@ -514,7 +516,7 @@ struct SearchView: View {
                                     suggestionIcon(for: suggestion)
                                     VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                                         Text(suggestion.title)
-                                            .font(Theme.Typography.trackTitle)
+                                            .font(Theme.Typography.body.weight(.semibold))
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
                                         if let subtitle = suggestion.subtitle, !subtitle.isEmpty {
@@ -527,7 +529,7 @@ struct SearchView: View {
                                     Spacer()
                                 }
                                 .padding(.horizontal, Theme.Layout.contentInset)
-                                .padding(.vertical, Theme.Spacing.small)
+                                .padding(.vertical, Theme.Spacing.control)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -547,7 +549,7 @@ struct SearchView: View {
         switch suggestion.kind {
         case .keyword:
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15))
+                .font(.system(size: 18))
                 .foregroundStyle(.secondary)
                 .frame(width: suggestionArtworkSize, height: suggestionArtworkSize)
         case .artist:
@@ -682,10 +684,10 @@ struct SearchView: View {
 /// just that record. Two sibling buttons inside one capsule — never a
 /// button inside a button — so each hit area is unambiguous.
 ///
-/// The capsule metrics are copied from ChipButtonStyle (12pt label,
-/// 12pt horizontal / 6pt vertical padding, .primary 0.06 fill): the chip
-/// is one capsule holding two buttons, so the style itself cannot be
-/// applied to either button alone. Known deviation: no 0.95 press scale
+/// The capsule metrics are copied from ChipButtonStyle (15pt semibold
+/// label, 16pt horizontal / 10pt vertical padding, .primary 0.06 fill):
+/// the chip is one capsule holding two buttons, so the style itself cannot
+/// be applied to either button alone. Known deviation: no 0.95 press scale
 /// (that feedback belongs to a single Button).
 private struct HistoryChip: View {
     let record: String
@@ -698,17 +700,17 @@ private struct HistoryChip: View {
                 .buttonStyle(.plain)
             Button(action: onDelete) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("删除搜索记录 \(record)")
         }
-        .font(.system(size: 12, weight: .medium))
-        .padding(.horizontal, Theme.Spacing.control)
-        .padding(.vertical, 6)
+        .font(.system(size: 15, weight: .semibold))
+        .padding(.horizontal, Theme.Spacing.component)
+        .padding(.vertical, 10)
         .background(Capsule().fill(.primary.opacity(0.06)))
         .foregroundStyle(.primary)
     }

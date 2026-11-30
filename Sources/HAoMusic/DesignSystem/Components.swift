@@ -28,11 +28,19 @@ struct SkeletonCardView: View {
 }
 
 struct SkeletonShelf: View {
+    /// Fixed card size when the shelf it mirrors uses one (home shelves
+    /// use 160pt cards); nil keeps the fitted size.
+    var cardSize: CGFloat? = nil
+    /// Row height of the shelf it mirrors (home cover shelves: 224/232).
+    var rowHeight: CGFloat = Theme.Layout.coverShelfHeight
+    /// Title-line height of the shelf it mirrors (home 28pt titles: 28).
+    var titleHeight: CGFloat = 20
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SkeletonView(cornerRadius: Theme.Radius.badge).frame(width: 120, height: 20)
+            SkeletonView(cornerRadius: Theme.Radius.badge).frame(width: 120, height: titleHeight)
             GeometryReader { geometry in
-                let cardSize = Theme.Layout.fittedShelfCardSize(availableWidth: geometry.size.width, leadingInset: 0)
+                let cardSize = cardSize ?? Theme.Layout.fittedShelfCardSize(availableWidth: geometry.size.width, leadingInset: 0)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Theme.Spacing.component) {
                         ForEach(0..<6, id: \.self) { _ in
@@ -41,7 +49,7 @@ struct SkeletonShelf: View {
                     }
                 }
             }
-            .frame(height: Theme.Layout.coverShelfHeight)
+            .frame(height: rowHeight)
         }
     }
 }
@@ -91,12 +99,34 @@ extension View {
 
 // MARK: - Section header
 
+/// Home-only type sizes (W1 visual leg): 28pt section titles and 20pt
+/// cover-card titles. Kept as Theme tokens so the sizes stay in one
+/// place; the shared defaults (`sectionTitle` 22pt, `cardTitle` 17pt)
+/// are untouched, so Explore / Search / Library / detail pages do not
+/// move. Only home call sites opt in, via `SectionHeader(largeTitle:)`
+/// and `CoverCardBody(titleFont:)`.
+extension Theme.Typography {
+    /// Home section titles: 28pt bold (Apple Music section headers).
+    static let homeSectionTitle: Font = .title.bold()
+    /// Home cover-card titles: 20pt semibold.
+    static let homeCardTitle: Font = .title3.weight(.semibold)
+}
+
 struct SectionHeader: View {
     let title: LocalizedStringKey
     var subtitle: String?
     var action: (() -> Void)?
+    /// Home pages use the 28pt bold title; everywhere else keeps the
+    /// 22pt default. Opt-in only — existing call sites pass nothing
+    /// and render exactly as before.
+    var largeTitle: Bool = false
 
     @State private var isHovering = false
+
+    private var titleFont: Font {
+        largeTitle ? Theme.Typography.homeSectionTitle
+            : Theme.Typography.sectionTitle.weight(.semibold)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -104,10 +134,10 @@ struct SectionHeader: View {
                 Button(action: action) {
                     HStack(spacing: Theme.Spacing.tight) {
                         Text(title)
-                            .font(Theme.Typography.sectionTitle.weight(.semibold))
+                            .font(titleFont)
                             .foregroundStyle(.primary)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: largeTitle ? 15 : 13, weight: .semibold))
                             // Deliberate: the chevron is a quiet affordance,
                             // not an accent action.
                             .foregroundStyle(.tertiary)
@@ -120,7 +150,7 @@ struct SectionHeader: View {
                 }
             } else {
                 Text(title)
-                    .font(Theme.Typography.sectionTitle.weight(.semibold))
+                    .font(titleFont)
             }
             if let subtitle {
                 Text(subtitle)
@@ -522,12 +552,14 @@ struct ShelfEmptyRow: View {
 
 /// Time-of-day greeting + profile entry for the home page header.
 ///
-/// Left: the greeting in `Typography.pageTitle` (single line) with the
-/// signed-in name / platform line under it in secondary; signed out
-/// there is no second line and no login slogan. Right: a 44pt circular
-/// avatar — the account photo when there is a URL, otherwise the
-/// `person.crop.circle.fill` glyph in tertiary — the whole circle is the
-/// tap target. Horizontal insets come from the caller, like SectionHeader.
+/// Left: the greeting in `Typography.pageTitle` (34pt bold on iOS,
+/// already the Apple Music size — the font is not changed by the W1
+/// visual leg) with the signed-in name / platform line under it in
+/// `Typography.body`; signed out there is no second line and no login
+/// slogan. Right: a 56pt circular avatar — the account photo when there
+/// is a URL, otherwise the `person.crop.circle.fill` glyph in tertiary —
+/// the whole circle is the tap target. Horizontal insets come from the
+/// caller, like SectionHeader.
 struct HomeGreetingHeader: View {
     let greeting: String
     let displayName: String?
@@ -542,7 +574,7 @@ struct HomeGreetingHeader: View {
                     .lineLimit(1)
                 if let displayName, !displayName.isEmpty {
                     Text(displayName)
-                        .font(Theme.Typography.secondary)
+                        .font(Theme.Typography.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -552,7 +584,7 @@ struct HomeGreetingHeader: View {
                 avatar
             }
             .buttonStyle(.plain)
-            .frame(width: 44, height: 44)
+            .frame(width: 56, height: 56)
             .contentShape(Circle())
             .accessibilityLabel("个人")
         }
@@ -564,7 +596,7 @@ struct HomeGreetingHeader: View {
             CachedAsyncImage(url: avatarURL) {
                 fallbackAvatar
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 56, height: 56)
             .clipShape(Circle())
             .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
         } else {
@@ -574,9 +606,9 @@ struct HomeGreetingHeader: View {
 
     private var fallbackAvatar: some View {
         Image(systemName: "person.crop.circle.fill")
-            .font(.system(size: 44))
+            .font(.system(size: 56))
             .foregroundStyle(.tertiary)
-            .frame(width: 44, height: 44)
+            .frame(width: 56, height: 56)
             .clipShape(Circle())
     }
 }

@@ -48,6 +48,12 @@ enum Theme {
         static let pageTitle: Font = .largeTitle.bold()
         static let sectionTitle: Font = .title2.weight(.semibold)
         static let detailTitle: Font = .title2.bold()
+        /// Detail-header hero title (28pt): playlist / album / artist
+        /// headers only. `detailTitle` stays 22pt — it is shared with
+        /// the 我的 profile nickname and the FM song title, which must
+        /// not grow with the header. Never `.largeTitle` (34pt): it
+        /// would collide with the navigation large title.
+        static let detailHeroTitle: Font = .title.bold()
         static let cardTitle: Font = .headline
         static let body: Font = .body
         static let trackTitle: Font = .body.weight(.medium)
@@ -58,6 +64,9 @@ enum Theme {
         static let pageTitle: Font = .system(size: 28, weight: .bold)
         static let sectionTitle: Font = .system(size: 22, weight: .semibold)
         static let detailTitle: Font = .system(size: 22, weight: .bold)
+        /// Detail-header hero title, 28pt — see the iOS branch note:
+        /// headers only, `detailTitle` stays 22pt.
+        static let detailHeroTitle: Font = .system(size: 28, weight: .bold)
         static let cardTitle: Font = .system(size: 15, weight: .semibold)
         static let body: Font = .system(size: 13)
         static let trackTitle: Font = .system(size: 13, weight: .medium)

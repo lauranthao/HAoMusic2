@@ -29,7 +29,7 @@ struct PlaylistDetailHero<Actions: View>: View {
 
     @State private var availableWidth: CGFloat = 320
 
-    private var heroSize: CGFloat { min(availableWidth * 0.68, 300) }
+    private var heroSize: CGFloat { min(availableWidth * 0.68, 340) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,7 +60,7 @@ struct PlaylistDetailHero<Actions: View>: View {
             }
 
             Text(title)
-                .font(Theme.Typography.detailTitle)
+                .font(Theme.Typography.detailHeroTitle)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
@@ -115,7 +115,7 @@ struct PlaylistDetailHero<Actions: View>: View {
             }
 
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 180, height: 22)
+                .frame(width: 180, height: 28)
                 .padding(.top, Theme.Spacing.group)
                 .padding(.horizontal, Theme.Spacing.component)
 
@@ -129,13 +129,13 @@ struct PlaylistDetailHero<Actions: View>: View {
 
             VStack(spacing: Theme.Spacing.control) {
                 HStack(spacing: Theme.Spacing.control) {
-                    SkeletonView(cornerRadius: 28).frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
-                    SkeletonView(cornerRadius: 28).frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                    SkeletonView(cornerRadius: 30).frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60)
+                    SkeletonView(cornerRadius: 30).frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60)
                 }
                 HStack(spacing: Theme.Spacing.control) {
-                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
-                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
-                    SkeletonView(cornerRadius: 28).frame(width: 56, height: 56)
+                    SkeletonView(cornerRadius: 30).frame(width: 60, height: 60)
+                    SkeletonView(cornerRadius: 30).frame(width: 60, height: 60)
+                    SkeletonView(cornerRadius: 30).frame(width: 60, height: 60)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -255,8 +255,8 @@ struct DetailPlayButton: View {
             Label("播放", systemImage: "play.fill")
                 .font(Theme.Typography.body.weight(.semibold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
                 .background(Theme.accentGradient, in: Capsule())
                 .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
         }
@@ -277,8 +277,8 @@ struct DetailSecondaryButton: View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .font(Theme.Typography.secondary.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 .background(.primary.opacity(0.06), in: Capsule())
         }
         .buttonStyle(.pressable)
@@ -295,8 +295,8 @@ struct DetailShareButton: View {
         ShareLink(item: shareText) {
             Label("分享", systemImage: "square.and.arrow.up")
                 .font(Theme.Typography.secondary.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 .background(.primary.opacity(0.06), in: Capsule())
         }
         .buttonStyle(.plain)
@@ -305,8 +305,8 @@ struct DetailShareButton: View {
 }
 
 /// The one wide (iPad / desktop) detail header:
-/// one cover size (min(240, max(200, width * 0.3))), Radius.detail (16),
-/// detailTitle (22), group / small spacing, shared gradient play capsule.
+/// one cover size (min(280, max(233, width * 0.3))), Radius.detail (16),
+/// detailHeroTitle (28), group / small spacing, shared gradient play capsule.
 /// No fixed height: the cover and the text block size it. The description
 /// popover is owned here so the three pages share one presentation.
 struct DetailWideHeader<Actions: View>: View {
@@ -327,7 +327,7 @@ struct DetailWideHeader<Actions: View>: View {
     @State private var availableWidth: CGFloat = 800
     @State private var showDescription = false
 
-    private var coverSize: CGFloat { min(240, max(200, availableWidth * 0.3)) }
+    private var coverSize: CGFloat { min(280, max(233, availableWidth * 0.3)) }
 
     var body: some View {
         Group {
@@ -354,7 +354,7 @@ struct DetailWideHeader<Actions: View>: View {
                         .textCase(.uppercase)
                 }
                 Text(title)
-                    .font(Theme.Typography.detailTitle)
+                    .font(Theme.Typography.detailHeroTitle)
                     .lineLimit(2)
 
                 if let artistName, !artistName.isEmpty {
@@ -465,13 +465,13 @@ struct DetailWideHeader<Actions: View>: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 SkeletonView(cornerRadius: Theme.Radius.badge).frame(width: 80, height: 14)
                 SkeletonView(cornerRadius: Theme.Radius.badge)
-                    .frame(maxWidth: 220, minHeight: 22, maxHeight: 22)
+                    .frame(maxWidth: 220, minHeight: 28, maxHeight: 28)
                 SkeletonView(cornerRadius: Theme.Radius.badge).frame(width: 140, height: 14)
                 Spacer(minLength: Theme.Spacing.tight)
                 HStack(spacing: Theme.Spacing.control) {
-                    SkeletonView(cornerRadius: 17).frame(width: 120, height: 34)
-                    SkeletonView(cornerRadius: 17).frame(width: 96, height: 34)
-                    SkeletonView(cornerRadius: 17).frame(width: 34, height: 34)
+                    SkeletonView(cornerRadius: 19).frame(width: 120, height: 38)
+                    SkeletonView(cornerRadius: 19).frame(width: 96, height: 38)
+                    SkeletonView(cornerRadius: 19).frame(width: 34, height: 38)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -545,8 +545,8 @@ struct PlaylistHeader<Hero: View>: View {
 }
 
 /// Two-row action area, Apple Music detail-page layout: row one is the
-/// Play / Shuffle pair (two equal 56pt capsules, gradient Play + glass
-/// Shuffle); row two is the centred 56pt glass circles — save, share,
+/// Play / Shuffle pair (two equal 60pt capsules, gradient Play + glass
+/// Shuffle); row two is the centred 60pt glass circles — save, share,
 /// more. All four actions are top-level; none is buried in the menu.
 struct PlaylistPrimaryActions<More: View>: View {
     let isSaved: Bool
@@ -581,7 +581,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                     }
                     .font(Theme.Typography.body.weight(.semibold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 56)
+                    .frame(height: 60)
                     .foregroundStyle(.white)
                     .background(Theme.accentGradient, in: Capsule())
                     .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
@@ -593,7 +593,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                     Label("随机播放", systemImage: "shuffle")
                         .font(Theme.Typography.body.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 56)
+                        .frame(height: 60)
                         .foregroundStyle(Theme.accent)
                         .compatGlass(interactive: true, in: Capsule())
                 }
@@ -615,7 +615,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                             }
                         }
                         .font(.system(size: 24, weight: .semibold))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 60, height: 60)
                         .compatGlass(interactive: true, in: Circle())
                         .contentShape(Circle())
                     }
@@ -628,7 +628,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                 ShareLink(item: shareText) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 24, weight: .semibold))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 60, height: 60)
                         .compatGlass(interactive: true, in: Circle())
                         .contentShape(Circle())
                 }
@@ -651,7 +651,7 @@ struct PlaylistMoreLabel: View {
     var body: some View {
         Image(systemName: "ellipsis")
             .font(.system(size: 24, weight: .semibold))
-            .frame(width: 56, height: 56)
+            .frame(width: 60, height: 60)
             .compatGlass(interactive: true, in: Circle())
             .contentShape(Circle())
     }

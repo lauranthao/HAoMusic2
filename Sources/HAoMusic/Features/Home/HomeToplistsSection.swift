@@ -13,9 +13,13 @@ struct HomeToplistsSection: View {
     private static let maxChartCardWidth: CGFloat = 357
 
     #if os(iOS)
-    @ScaledMetric(relativeTo: .body) private var chartRowHeight: CGFloat = 64
+    @ScaledMetric(relativeTo: .body) private var chartRowHeight: CGFloat = 68
+    /// Chart header row, taller than a song row so its 60pt cover and
+    /// 22pt name breathe. The ten song rows keep `chartRowHeight`.
+    @ScaledMetric(relativeTo: .body) private var chartHeaderHeight: CGFloat = 76
     #else
-    private var chartRowHeight: CGFloat { 52 }
+    private var chartRowHeight: CGFloat { 56 }
+    private var chartHeaderHeight: CGFloat { 68 }
     #endif
 
     /// Divider plus the space above and below it.
@@ -23,12 +27,12 @@ struct HomeToplistsSection: View {
 
     /// Chart header row, its divider block, then ten song rows 1pt apart.
     private var toplistHeight: CGFloat {
-        chartRowHeight + dividerBlockHeight + chartRowHeight * 10 + 9
+        chartHeaderHeight + dividerBlockHeight + chartRowHeight * 10 + 9
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "排行榜") {
+            SectionHeader(title: "排行榜", largeTitle: true) {
                 openDestination(.toplists)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
@@ -49,6 +53,7 @@ struct HomeToplistsSection: View {
                         HomeToplistPreview(
                             chart: chart,
                             rowHeight: chartRowHeight,
+                            headerHeight: chartHeaderHeight,
                             reservedHeight: toplistHeight,
                             tracks: model.toplistTracks[chart.id],
                             previousRanks: model.toplistPreviousRanks[chart.id] ?? [:],
@@ -82,7 +87,8 @@ private struct HomeToplistPreview: View, Equatable {
         lhs.chart.id == rhs.chart.id && lhs.chart.name == rhs.chart.name
             && lhs.chart.coverImgUrl == rhs.chart.coverImgUrl
             && lhs.chart.updateFrequency == rhs.chart.updateFrequency
-            && lhs.rowHeight == rhs.rowHeight && lhs.reservedHeight == rhs.reservedHeight
+            && lhs.rowHeight == rhs.rowHeight && lhs.headerHeight == rhs.headerHeight
+            && lhs.reservedHeight == rhs.reservedHeight
             && lhs.failed == rhs.failed
             && lhs.tracks?.map(\.id) == rhs.tracks?.map(\.id)
             && lhs.previousRanks == rhs.previousRanks && lhs.growthRatios == rhs.growthRatios
@@ -90,6 +96,7 @@ private struct HomeToplistPreview: View, Equatable {
 
     let chart: ToplistItem
     let rowHeight: CGFloat
+    let headerHeight: CGFloat
     let reservedHeight: CGFloat
     let tracks: [Track]?
     let previousRanks: [Int: Int]
@@ -101,7 +108,7 @@ private struct HomeToplistPreview: View, Equatable {
 
     static let dividerBlockHeight: CGFloat = Theme.Layout.shelfVerticalBreathing * 2 + 0.5
 
-    private var contentMinHeight: CGFloat { reservedHeight - rowHeight - Self.dividerBlockHeight }
+    private var contentMinHeight: CGFloat { reservedHeight - headerHeight - Self.dividerBlockHeight }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -109,12 +116,12 @@ private struct HomeToplistPreview: View, Equatable {
             Button(action: onOpen) {
                 HStack(spacing: Theme.Spacing.control) {
                     CachedAsyncImage(url: chart.coverImgUrl?.resizedImageURL(160), animated: false)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 60, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                         Text(chart.name)
-                            .font(Theme.Typography.cardTitle)
+                            .font(Theme.Typography.detailTitle)
                             .lineLimit(1)
                         if let frequency = chart.updateFrequency, !frequency.isEmpty {
                             Text(frequency)
@@ -131,7 +138,7 @@ private struct HomeToplistPreview: View, Equatable {
                 }
                 .padding(.horizontal, Theme.Layout.trackRowHorizontalInset)
                 .foregroundStyle(.primary)
-                .frame(height: rowHeight)
+                .frame(height: headerHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -174,7 +181,7 @@ private struct HomeToplistPreview: View, Equatable {
                     ForEach(0..<10, id: \.self) { _ in
                         HStack(spacing: Theme.Spacing.control) {
                             SkeletonView(cornerRadius: Theme.Radius.small)
-                                .frame(width: 48, height: 48)
+                                .frame(width: 52, height: 52)
                             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                                 SkeletonView(cornerRadius: Theme.Radius.badge)
                                     .frame(width: 160, height: 12)

@@ -71,7 +71,7 @@ struct ArtistCard: View {
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                 Text(artist.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .lineLimit(1)
                     .foregroundStyle(.primary)
             }
@@ -90,6 +90,9 @@ struct Shelf<Content: View>: View {
     let title: LocalizedStringKey
     var seeAll: (() -> Void)?
     var spacing: CGFloat = Theme.Spacing.component
+    /// Home shelves use the 28pt section title; everywhere else keeps
+    /// the 22pt default. Opt-in only.
+    var largeTitle: Bool = false
     /// Height of one row of cards.
     ///
     /// Supplying it lets the shelf build its cards lazily, which matters more
@@ -106,7 +109,7 @@ struct Shelf<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: title, action: seeAll)
+            SectionHeader(title: title, action: seeAll, largeTitle: largeTitle)
                 .padding(.horizontal, Theme.Layout.contentInset)
             ScrollView(.horizontal, showsIndicators: false) {
                 cards
@@ -262,20 +265,16 @@ struct EmptyStateView: View {
 
 // MARK: - Featured card
 
-/// Wide featured card, Apple Music style: large cover, title, subtitle
-/// and play button on a background tinted from the cover itself.
+/// Full-width hero card, Apple Music style: the cover fills the whole
+/// card, a bottom gradient carries a large title + subtitle in white,
+/// and a 56pt play button sits bottom-trailing.
 ///
-/// Width comes from the parent; height follows the artwork
-/// (`coverSize` + 2 × `Spacing.component` = 160pt). The tint reuses the
-/// detail-page machinery, not a second extractor: `DetailArtworkProvider`
-/// (160px download, 1×1 average, 80-entry cache, off the main thread)
-/// plus `DetailArtworkMath` (dark/light mix, luminance flip, fallback).
-/// The card flips its own `colorScheme` by the artwork luminance — the
-/// same flip DetailArtworkBackground applies to a page — so the title
-/// and subtitle use plain `.primary` / `.secondary` and stay readable
-/// on any cover. Before the tint lands the fallback follows the system
-/// scheme, so the card matches the page it sits on. A failed tint load
-/// keeps the fallback; it never blocks the card.
+/// Width comes from the parent; height is `cardHeight` (300pt). White
+/// text needs no cover-luminance flip: the gradient runs to black 0.78
+/// at the bottom, so the title stays readable on any cover. No cover
+/// URL falls back to the accent gradient (same fallback as FeatureCard).
+/// The inner play button wins taps inside its 56pt circle; the card
+/// opens elsewhere.
 struct FeaturedCard: View {
     let coverURL: URL?
     let title: String
@@ -283,44 +282,59 @@ struct FeaturedCard: View {
     let onPlay: () -> Void
     let onOpen: () -> Void
 
-    /// Large card artwork: ArtistCard's artwork size.
-    static let coverSize: CGFloat = 128
-    /// 44pt tap target, the app-wide minimum (HomeLoginPrompt, toplist retry).
-    private static let playButtonSize: CGFloat = 44
+    /// Full-width hero height.
+    static let cardHeight: CGFloat = 300
+    /// 56pt play button, larger than the 44pt app-wide minimum, so the
+    /// hero's play action reads at a glance.
+    private static let playButtonSize: CGFloat = 56
 
     /// Play glyph proportion from PlayOverlayButton (size × 0.38).
     private var playIconSize: CGFloat { Self.playButtonSize * 0.38 }
 
-    @Environment(\.colorScheme) private var systemScheme
-    @State private var assets: DetailArtworkAssets?
-
-    /// Mixed tint + luminance flag; the system-scheme fallback while
-    /// the tint is loading or the cover has no URL.
-    private var palette: DetailArtworkAssets {
-        assets ?? .fallback(dark: systemScheme == .dark)
-    }
-
     var body: some View {
         Button(action: onOpen) {
-            HStack(spacing: Theme.Spacing.component) {
-                cover
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text(title)
-                        .font(Theme.Typography.cardTitle)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .foregroundStyle(.primary)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(Theme.Typography.secondary)
-                            .lineLimit(2)
-                            .foregroundStyle(.secondary)
-                    }
+            ZStack(alignment: .bottomLeading) {
+                if let coverURL {
+                    // CachedAsyncImage is resizable + fill, so it crops
+                    // to the card frame like a full-bleed photo.
+                    CachedAsyncImage(url: coverURL)
+                        .frame(maxWidth: .infinity, minHeight: Self.cardHeight, maxHeight: Self.cardHeight)
+                } else {
+                    Theme.accentGradient
+                        .frame(maxWidth: .infinity, minHeight: Self.cardHeight, maxHeight: Self.cardHeight)
                 }
-                Spacer(minLength: 0)
+                LinearGradient(
+                    colors: [.black.opacity(0), .black.opacity(0.25), .black.opacity(0.78)],
+                    startPoint: .top, endPoint: .bottom)
+                HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text(title)
+                            .font(Theme.Typography.pageTitle)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .foregroundStyle(.white)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(Theme.Typography.body)
+                                .lineLimit(2)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+                    }
+                    Spacer(minLength: Theme.Spacing.control)
+                    Button(action: onPlay) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: playIconSize, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: Self.playButtonSize, height: Self.playButtonSize)
+                            .background(Theme.accent, in: Circle())
+                            .shadow(color: Theme.Shadow.elevated.color, radius: Theme.Shadow.elevated.radius, x: Theme.Shadow.elevated.x, y: Theme.Shadow.elevated.y)
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("播放")
+                }
+                .padding(Theme.Spacing.section)
             }
-            .padding(Theme.Spacing.component)
-            .background { tintedBackground }
+            .frame(height: Self.cardHeight)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous)
@@ -329,79 +343,14 @@ struct FeaturedCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.interactiveCard)
-        .environment(\.colorScheme, palette.isDark ? .dark : .light)
-        .task(id: coverURL) {
-            guard let coverURL else { return }
-            let provider = DetailArtworkProvider.shared
-            if let cached = await provider.cachedAssets(for: coverURL) {
-                assets = cached
-                return
-            }
-            guard let loaded = await provider.assets(for: coverURL),
-                  !Task.isCancelled else { return }
-            let animation: Animation? = Platform.isReduceMotionEnabled ? nil : AppAnimation.quick
-            withAnimation(animation) {
-                assets = loaded
-            }
-        }
-    }
-
-    /// Cover with the play button overlaid on its bottom-trailing
-    /// corner, so the text column keeps its full width. The inner
-    /// button wins taps inside its 44pt circle; the card opens elsewhere.
-    /// (CoverCard nests its play button the same way on macOS.)
-    private var cover: some View {
-        ZStack(alignment: .bottomTrailing) {
-            CachedAsyncImage(url: coverURL)
-                .frame(width: Self.coverSize, height: Self.coverSize)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
-                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                )
-            Button(action: onPlay) {
-                Image(systemName: "play.fill")
-                    .font(.system(size: playIconSize, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.playButtonSize, height: Self.playButtonSize)
-                    .background(Theme.accent, in: Circle())
-                    .shadow(color: Theme.Shadow.elevated.color, radius: Theme.Shadow.elevated.radius, x: Theme.Shadow.elevated.x, y: Theme.Shadow.elevated.y)
-            }
-            .buttonStyle(.pressable)
-            .accessibilityLabel("播放")
-            .padding(Theme.Spacing.small)
-        }
-        .frame(width: Self.coverSize, height: Self.coverSize)
-    }
-
-    /// DetailArtworkBackground's artwork layer, scoped to the card:
-    /// mixed tint + blurred cover at 0.22 + the same top-to-bottom
-    /// scrim (dark art gets black, light art white).
-    private var tintedBackground: some View {
-        ZStack {
-            palette.background
-            if let image = palette.blurredImage {
-                Image(platformImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 18)
-                    .opacity(0.22)
-            }
-            LinearGradient(
-                colors: palette.isDark
-                    ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
-                    : [.white.opacity(0.06), .white.opacity(0.16), .white.opacity(0.30)],
-                startPoint: .top, endPoint: .bottom)
-        }
     }
 }
 
-/// Loading placeholder for FeaturedCard: the same footprint
-/// (`coverSize` + 2 × `Spacing.component` = 160pt tall), width from
-/// the parent.
+/// Loading placeholder for FeaturedCard: the same 300pt footprint,
+/// width from the parent.
 struct FeaturedCardSkeleton: View {
     var body: some View {
         SkeletonView(cornerRadius: Theme.Radius.detail)
-            .frame(height: FeaturedCard.coverSize + Theme.Spacing.component * 2)
+            .frame(height: FeaturedCard.cardHeight)
     }
 }
