@@ -1788,6 +1788,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.haostudio.music.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMBED_LIBRARIES_WITH_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/HAoMusic/Core/Player/DSP",
+					"$(SRCROOT)/Sources/HAoMusic/Core/ObjC",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HAoMusic.app/HAoMusic";
@@ -1813,6 +1817,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.haostudio.music.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMBED_LIBRARIES_WITH_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/HAoMusic/Core/Player/DSP",
+					"$(SRCROOT)/Sources/HAoMusic/Core/ObjC",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HAoMusic.app/HAoMusic";
