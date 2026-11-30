@@ -24,6 +24,8 @@ private struct SoundEffectsPresentationModifier: ViewModifier {
                         }
                     }
             }
+            // The sheet drags to dismiss, so it shows the system grabber.
+            .presentationDragIndicator(.visible)
         }
     }
 }
@@ -154,7 +156,7 @@ private struct SoundEffectsContent: View {
         return Button {
             settings.selectSoundEffect(preset)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: Theme.Spacing.control) {
                 Image(systemName: preset.systemImage)
                     .font(.body)
                     .symbolRenderingMode(.hierarchical)
@@ -217,7 +219,7 @@ private struct SoundEffectsEqualizerEditor: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                HStack(spacing: 16) {
+                HStack(spacing: Theme.Spacing.component) {
                     Button("重置") { settings.resetCustomEqualizer() }
                         .font(.subheadline.weight(.semibold))
                         .disabled(!isEnabled)

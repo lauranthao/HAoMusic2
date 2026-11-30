@@ -315,7 +315,8 @@ struct NowPlayingView: View {
             )
         }
         .ignoresSafeArea()
-        .animation(AppAnimation.spring, value: colors)
+        // Reduce Motion: the palette swap is instant, not a dissolve.
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: colors)
     }
 
     /// Bottom scrim, scaled with the palette's brightness: bright covers
@@ -413,7 +414,13 @@ struct NowPlayingView: View {
             loadedArtworkColors = .fallback
             return
         }
-        loadedArtwork = CachedImageState(url: url)
+        // Seed from the in-memory cache (the CachedAsyncImage trick): a
+        // track change to an already-decoded cover swaps instantly instead
+        // of flashing the placeholder while the new image loads.
+        loadedArtwork = CachedImageState(url: url, image: ImageCache.shared.cachedImage(for: url))
+        if let seeded = loadedArtwork.image(for: url) {
+            applyArtwork(seeded, for: url, cacheKey: urlString)
+        }
         let image = await ImageCache.shared.image(for: url) { preview in
             applyArtwork(preview, for: url, cacheKey: urlString)
         }
@@ -530,6 +537,7 @@ struct NowPlayingView: View {
                     if player.currentTrack?.fee == 1 {
                         VIPBadge()
                     }
+                    NowPlayingQualityBadge()
                 }
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
@@ -541,6 +549,11 @@ struct NowPlayingView: View {
                     .lineLimit(1)
                 }
             }
+            // The title block fades as one unit on a track change, like the
+            // other title rows.
+            .id(player.currentTrack?.id)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
         }
         .frame(maxWidth: 360, alignment: .leading)
     }
@@ -923,6 +936,10 @@ struct NowPlayingView: View {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    // Same crossfade as the classic cover: a new track is
+                    // a new image identity, not a cut.
+                    .id(player.currentTrack?.id)
+                    .transition(.opacity)
             } else {
                 Rectangle()
                     .fill(.white.opacity(0.08))
@@ -945,6 +962,7 @@ struct NowPlayingView: View {
         // (collapsed) cover never shrinks.
         .scaleEffect(isExpanded && !player.isPlaying ? 0.95 : 1)
         .animation(reduceMotion ? nil : AppAnimation.spring, value: player.isPlaying)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
         .modifier(PlayingArtworkBounce(isPlaying: player.isPlaying, enabled: isExpanded))
     }
 
@@ -1158,6 +1176,9 @@ struct NowPlayingView: View {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    // A new track is a new image identity: the old cover
+                    // dissolves out and the new one in instead of cutting.
+                    .id(player.currentTrack?.id)
                     .transition(.opacity)
             }
         }
@@ -1165,6 +1186,7 @@ struct NowPlayingView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .shadow(color: Theme.Shadow.card.color, radius: Theme.Shadow.card.radius, x: Theme.Shadow.card.x, y: Theme.Shadow.card.y)
         .animation(AppAnimation.quick, value: artworkImage != nil)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
         .scaleEffect(player.isPlaying ? 1 : 0.95)
         .animation(reduceMotion ? nil : AppAnimation.spring, value: player.isPlaying)
         .modifier(PlayingArtworkBounce(isPlaying: player.isPlaying, enabled: size >= 120))
@@ -1172,26 +1194,49 @@ struct NowPlayingView: View {
 
     /// Title + artist, left-aligned under the cover at the cover's width —
     /// the approved player layout. `width` is the artwork width at the call
-    /// site (400 when there is no artwork on screen).
+    /// site (400 when there is no artwork on screen). On iOS the like button
+    /// and the "..." menu sit at the title row's trailing edge (the approved
+    /// screenshot), so the transport row below keeps shuffle / prev / play /
+    /// next / AirPlay / repeat; macOS keeps the like in the transport row
+    /// (no "..." menu precedent there — EQ lives in Settings).
     private func trackMetaView(width: CGFloat? = nil) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            HStack(spacing: Theme.Spacing.small) {
-                Text(player.currentTrack?.name ?? "")
-                    .font(Theme.Typography.detailTitle)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if player.currentTrack?.fee == 1 {
-                    VIPBadge()
+        HStack(alignment: .top, spacing: Theme.Spacing.small) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                HStack(spacing: Theme.Spacing.small) {
+                    Text(player.currentTrack?.name ?? "")
+                        .font(Theme.Typography.detailTitle)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if player.currentTrack?.fee == 1 {
+                        VIPBadge()
+                    }
+                    NowPlayingQualityBadge()
+                }
+                if let track = player.currentTrack {
+                    NowPlayingTrackDestinationLinks(
+                        track: track,
+                        font: Theme.Typography.caption,
+                        color: .white.opacity(0.8),
+                        onOpenDestination: onOpenDestination
+                    )
                 }
             }
+            // The title block fades as one unit on a track change; the
+            // trailing buttons stay put, so a menu open across the change
+            // is not torn down with them.
+            .id(player.currentTrack?.id)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            #if os(iOS)
             if let track = player.currentTrack {
-                NowPlayingTrackDestinationLinks(
-                    track: track,
-                    font: Theme.Typography.caption,
-                    color: .white.opacity(0.8),
-                    onOpenDestination: onOpenDestination
-                )
+                HStack(spacing: 0) {
+                    TrackFavoriteButton(track: track)
+                    TrackMoreMenu(track: track, onOpenSoundEffects: { showSoundEffects = true })
+                }
             }
+            #endif
         }
         .frame(width: width ?? 400, alignment: .leading)
     }
@@ -1234,14 +1279,18 @@ struct NowPlayingView: View {
 
     private func controls() -> some View {
         // Equal-width slots so the row always fits the screen: fixed-size
-        // buttons in a plain HStack summed wider than a phone (≈430pt with the
-        // like button), overflowing the layout and shoving the overlays and
-        // metadata off the right edge. `maxWidth: .infinity` per control makes
-        // the row scale to any width instead.
+        // buttons in a plain HStack summed wider than a phone (≈430pt with
+        // the like button on macOS), overflowing the layout and shoving the
+        // overlays and metadata off the right edge. `maxWidth: .infinity`
+        // per control makes the row scale to any width instead.
         HStack(spacing: 0) {
+            #if os(macOS)
             // The like slot stays even when the track is briefly unavailable:
             // adding or removing it re-divides the equal-width row, which made
             // every other control jump sideways during a track change.
+            // macOS-only: on iOS the like lives in the title row
+            // (trackMetaView), so the transport keeps shuffle / prev / play /
+            // next / AirPlay / repeat.
             Group {
                 if let track = player.currentTrack {
                     let liked = account.isLiked(track.id)
@@ -1257,6 +1306,7 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            #endif
 
             if player.isFMMode {
                 circleButton(icon: "trash", size: 14) {
@@ -1617,6 +1667,133 @@ struct NowPlayingView: View {
     }
 }
 
+// MARK: - Shared title-row pieces
+
+/// The served-quality badge for the full player: the tier the probe actually
+/// measured on the served stream, never the tier that was asked for. Same
+/// mapping as the mini player's bar (`AudioQuality(rawValue:)?.badge`):
+/// 标准 / 较高 / 极高 / 无损 / 高解析. An unblock stream with no measured tier
+/// shows "音源"; anything else shows nothing. A low tier is never labelled
+/// Master — there is no Master tier to label it with: `AudioQuality` tops
+/// out at `hires`, and an unknown level string simply shows nothing (or
+/// "音源" for an unblock stream).
+private struct NowPlayingQualityBadge: View {
+    @EnvironmentObject private var player: PlayerService
+
+    var body: some View {
+        if let level = player.servedQuality, let quality = AudioQuality(rawValue: level) {
+            QualityTag(text: quality.badge)
+        } else if player.unblockSource != nil {
+            QualityTag(text: String(localized: "音源"))
+        }
+    }
+}
+
+/// The title row's heart, shared by the immersive header and the
+/// classic/regular title row so the two never drift apart: 18pt medium
+/// glyph, accent when liked, 44pt target.
+private struct TrackFavoriteButton: View {
+    let track: Track
+
+    @EnvironmentObject private var account: AccountStore
+
+    var body: some View {
+        let liked = account.isLiked(track.id)
+        return Button {
+            Task { await account.toggleLike(trackID: track.id) }
+        } label: {
+            Image(systemName: liked ? "heart.fill" : "heart")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(liked ? "取消收藏" : "收藏")
+        .accessibilityIdentifier("immersiveFavoriteButton")
+    }
+}
+
+/// The "..." menu shared by the immersive header and the classic/regular
+/// title row: downloads, blacklist, comments, play-next, add-to-playlist,
+/// sleep timer, sound effects, copy link. One menu, one behaviour — the
+/// entries are exactly the ones the header had.
+private struct TrackMoreMenu: View {
+    let track: Track
+    let onOpenSoundEffects: () -> Void
+
+    @EnvironmentObject private var player: PlayerService
+    @State private var showAddToPlaylist = false
+    @State private var commentsTrack: Track?
+
+    var body: some View {
+        Menu {
+            TrackDownloadActions(track: track, showsIcons: true)
+            TrackBlacklistMenu(track: track, showsIcons: true)
+            SongCommentsMenuButton(track: track, showsIcons: true) {
+                commentsTrack = track
+            }
+            Divider()
+            Button {
+                player.addToPlayNext(track)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+
+            Button {
+                showAddToPlaylist = true
+            } label: {
+                Label("加入歌单…", systemImage: "music.note.list")
+            }
+
+            Divider()
+
+            #if os(iOS)
+            SleepTimerMenu(player: player)
+
+            Divider()
+            #endif
+
+            Button {
+                onOpenSoundEffects()
+            } label: {
+                Label("音效", systemImage: "waveform")
+            }
+
+            Divider()
+
+            // The copied link is a NetEase song page: platform
+            // tracks carry stable negative ids, for which that
+            // URL is a dead link, so the entry only appears for
+            // NetEase ids.
+            if track.id > 0 {
+                Button {
+                    Platform.copyToPasteboard(
+                        string: Upstream.songPageURL(id: track.id)?.absoluteString ?? ""
+                    )
+                    ToastCenter.shared.show(String(localized: "链接已复制"))
+                } label: {
+                    Label("复制链接", systemImage: "link")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("immersiveMoreMenu")
+        .sheet(isPresented: $showAddToPlaylist) {
+            AddToPlaylistSheet(track: track)
+        }
+        .sheet(item: $commentsTrack) { track in
+            SongCommentsView(track: track)
+        }
+    }
+}
+
 
 /// The main lyric line. Renders karaoke-style per-character highlighting from
 /// verbatim (`yrc`) timings, driven live by the player, when the line is active
@@ -1896,9 +2073,7 @@ private struct ImmersiveArtworkFramePreferenceKey: PreferenceKey {
 
 private struct CompactTrackHeader: View {
     @EnvironmentObject private var player: PlayerService
-    @EnvironmentObject private var account: AccountStore
-    @State private var showAddToPlaylist = false
-    @State private var commentsTrack: Track?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let showsExpandedArtwork: Bool
     let onOpenDestination: (Destination) -> Void
@@ -1933,6 +2108,7 @@ private struct CompactTrackHeader: View {
                     if player.currentTrack?.fee == 1 {
                         VIPBadge()
                     }
+                    NowPlayingQualityBadge()
                 }
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
@@ -1949,95 +2125,23 @@ private struct CompactTrackHeader: View {
                     ? ImmersiveArtworkTransition.expandedMetadataOffset
                     : 0
             )
+            // The title block fades as one unit on a track change, like the
+            // classic title row; the trailing buttons stay put.
+            .id(player.currentTrack?.id)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("immersiveTrackMetadata")
 
             if let track = player.currentTrack {
-                let liked = account.isLiked(track.id)
                 HStack(spacing: 0) {
-                    Button {
-                        Task { await account.toggleLike(trackID: track.id) }
-                    } label: {
-                        Image(systemName: liked ? "heart.fill" : "heart")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityLabel(liked ? "取消收藏" : "收藏")
-                    .accessibilityIdentifier("immersiveFavoriteButton")
+                    TrackFavoriteButton(track: track)
 
-                    Menu {
-                        TrackDownloadActions(track: track, showsIcons: true)
-                        TrackBlacklistMenu(track: track, showsIcons: true)
-                        SongCommentsMenuButton(track: track, showsIcons: true) {
-                            commentsTrack = track
-                        }
-                        Divider()
-                        Button {
-                            player.addToPlayNext(track)
-                        } label: {
-                            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                        }
-
-                        Button {
-                            showAddToPlaylist = true
-                        } label: {
-                            Label("加入歌单…", systemImage: "music.note.list")
-                        }
-
-                        Divider()
-
-                        #if os(iOS)
-                        SleepTimerMenu(player: player)
-
-                        Divider()
-                        #endif
-
-                        Button {
-                            onOpenSoundEffects()
-                        } label: {
-                            Label("音效", systemImage: "waveform")
-                        }
-
-                        Divider()
-
-                        // The copied link is a NetEase song page: platform
-                        // tracks carry stable negative ids, for which that
-                        // URL is a dead link, so the entry only appears for
-                        // NetEase ids.
-                        if track.id > 0 {
-                            Button {
-                                Platform.copyToPasteboard(
-                                    string: Upstream.songPageURL(id: track.id)?.absoluteString ?? ""
-                                )
-                                ToastCenter.shared.show(String(localized: "链接已复制"))
-                            } label: {
-                                Label("复制链接", systemImage: "link")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.88))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityLabel("更多操作")
-                    .accessibilityIdentifier("immersiveMoreMenu")
+                    TrackMoreMenu(track: track, onOpenSoundEffects: onOpenSoundEffects)
                 }
             }
         }
         .accessibilityElement(children: .contain)
-        .sheet(isPresented: $showAddToPlaylist) {
-            if let track = player.currentTrack {
-                AddToPlaylistSheet(track: track)
-            }
-        }
-        .sheet(item: $commentsTrack) { track in
-            SongCommentsView(track: track)
-        }
     }
 }
 
@@ -2452,6 +2556,7 @@ private struct IOSMinimalLyricsColumn: View {
 private struct MinimalTrackInfoRow: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddToPlaylist = false
     @State private var commentsTrack: Track?
     @State private var airPlayRequest = 0
@@ -2509,6 +2614,7 @@ private struct MinimalTrackInfoRow: View {
                 if player.currentTrack?.fee == 1 {
                     VIPBadge()
                 }
+                NowPlayingQualityBadge()
             }
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
@@ -2519,6 +2625,11 @@ private struct MinimalTrackInfoRow: View {
                 )
             }
         }
+        // The title block fades as one unit on a track change, like the
+        // other title rows.
+        .id(player.currentTrack?.id)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
         .multilineTextAlignment(textAlignment)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("immersiveTrackMetadata")
@@ -2766,11 +2877,23 @@ struct NowPlayingScrubber: View {
             HStack {
                 Text(Formatters.duration(isDragging ? dragProgress : clock.progress))
                 Spacer()
-                Text(Formatters.duration(player.duration))
+                // Apple Music shows the time left on the right, not the
+                // total: the remaining time, with a minus sign, tracking
+                // the drag position while scrubbing.
+                Text(remainingLabel)
             }
             .font(Theme.Typography.badge.monospacedDigit())
             .foregroundStyle(.white.opacity(0.7))
         }
+    }
+
+    /// The time left ("-1:23"): the total minus the shown position (the
+    /// drag position while scrubbing), never below zero; no minus sign
+    /// when there is no track.
+    private var remainingLabel: String {
+        let shown = isDragging ? dragProgress : clock.progress
+        guard player.duration > 0 else { return Formatters.duration(0) }
+        return "-" + Formatters.duration(max(0, player.duration - shown))
     }
 
     private var thumbDiameter: CGFloat {

@@ -253,7 +253,7 @@ private struct QueueRow: View {
                 HStack(spacing: Theme.Spacing.small) {
                     CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96), animated: false)
                         .frame(width: 36, height: 36)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
                     VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                         Text(track.name)
                             .font(Theme.Typography.trackTitle)
@@ -301,7 +301,13 @@ private struct QueueRow: View {
         }
         .padding(.horizontal, Theme.Spacing.small)
         .padding(.vertical, Theme.Spacing.tight)
-        .background(.primary.opacity(isHovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: Theme.Radius.standard))
+        // Current row keeps a quiet chip even without hover, one step
+        // lighter than the hover fill so the accent title and playing
+        // indicator stay the loudest signal; hover behaviour is unchanged.
+        .background(
+            .primary.opacity(isCurrent ? 0.06 : isHovering ? 0.08 : 0),
+            in: RoundedRectangle(cornerRadius: Theme.Radius.standard)
+        )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
     }

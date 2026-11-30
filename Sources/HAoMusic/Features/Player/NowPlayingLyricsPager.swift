@@ -75,7 +75,11 @@ struct NowPlayingLyricsPager<Lyrics: View>: View {
             }
         }
         .animation(AppAnimation.spring, value: page)
-        .padding(.bottom, Theme.Spacing.micro)
+        // 8pt of clearance, not 2pt: the dots sit at the bottom of the
+        // lyrics middle, directly above the scrubber and transport, and at
+        // 2pt they crowded that edge. Theme.Spacing.small is the app's
+        // standard small gap.
+        .padding(.bottom, Theme.Spacing.small)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

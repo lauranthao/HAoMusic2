@@ -15,6 +15,10 @@ struct RegularColumnSwitch: View {
         }
         .padding(Theme.Spacing.tight)
         .background(.white.opacity(0.1), in: Capsule())
+        // Hairline over the artwork-tinted backdrop so the capsule reads as
+        // a control, not a smudge: the same 0.5pt / white 0.08 hairline the
+        // desktop lyrics box uses over artwork (DesktopLyricsBox).
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
         .accessibilityElement(children: .contain)
     }
 

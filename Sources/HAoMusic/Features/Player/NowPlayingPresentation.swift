@@ -11,7 +11,9 @@ enum NowPlayingPresentationMetrics {
     static let dynamicIslandSafeAreaClearance: CGFloat = 12
     static let indicatorTopSpacing: CGFloat = 1
     static let indicatorToHeaderSpacing: CGFloat = 12
-    static let indicatorWidth: CGFloat = 44
+    /// System sheet grabber width (36pt, with the 5pt height below): the
+    /// same grabber the system draws on a sheet, not a wider custom one.
+    static let indicatorWidth: CGFloat = 36
     static let indicatorHeight: CGFloat = 5
     static let indicatorHitWidth: CGFloat = 180
     static let indicatorHitHeight: CGFloat = 82

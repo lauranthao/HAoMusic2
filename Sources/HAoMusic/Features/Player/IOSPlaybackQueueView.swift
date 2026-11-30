@@ -53,6 +53,9 @@ struct IOSPlaybackQueueView: View {
         // One material, following the system: no forced dark, no
         // artwork-gradient scrim of its own.
         .background(.ultraThinMaterial)
+        // The sheet drags to dismiss and sits on a half-height detent, so
+        // it shows the system grabber like Apple Music's queue sheet.
+        .presentationDragIndicator(.visible)
         .overlay(alignment: .top) {
             if let toast = toasts.current {
                 ToastView(toast: toast).padding(.top, Theme.Spacing.small)
@@ -94,7 +97,7 @@ private struct PlaybackQueueRow: View {
             HStack(spacing: Theme.Spacing.small) {
                 CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96), animated: false)
                     .frame(width: 36, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
 
                 VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                     Text(track.name)
@@ -120,7 +123,15 @@ private struct PlaybackQueueRow: View {
                 }
             }
             .padding(.horizontal, Theme.Spacing.small)
-            .padding(.vertical, Theme.Spacing.tight)
+            .padding(.vertical, Theme.Spacing.small)
+            // Current row carries a quiet chip as well as the accent title
+            // and playing indicator: same fill and radius as the macOS
+            // queue row's hover state (Panels.swift QueueRow), one step
+            // lighter so it does not outshout the accent.
+            .background(
+                .primary.opacity(isCurrent ? 0.06 : 0),
+                in: RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
