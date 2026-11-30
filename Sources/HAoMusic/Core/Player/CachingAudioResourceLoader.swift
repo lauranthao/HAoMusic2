@@ -46,7 +46,7 @@ final class CachingAudioResourceLoader: NSObject {
     private let source: AudioCacheSource
     private let maximumCacheSizeMB: Int
     private let cache: AudioCache
-    fileprivate let delegateQueue: OperationQueue
+    let delegateQueue: OperationQueue
     private let resourceLoaderQueue: DispatchQueue
     private var session: URLSession!
     private var expectedContentLength: Int64?
@@ -54,8 +54,8 @@ final class CachingAudioResourceLoader: NSObject {
     private var resourceContentType: String?
     private var writeSession: AudioCacheWriteSession?
     private var fileHandle: FileHandle?
-    fileprivate var pendingRequests: [ObjectIdentifier: PendingRequest] = [:]
-    fileprivate var pendingTasks: [Int: NetworkTask] = [:]
+    var pendingRequests: [ObjectIdentifier: PendingRequest] = [:]
+    var pendingTasks: [Int: NetworkTask] = [:]
     private var rangePlanner = ByteRangePlanner()
     private var cacheCommitStarted = false
     private var cacheLeaseID: UUID?
@@ -68,7 +68,7 @@ final class CachingAudioResourceLoader: NSObject {
     private var redirectsToRemoteAsset = false
     private var cancelled = false
 
-    fileprivate final class PendingRequest {
+    final class PendingRequest {
         let loadingRequest: AVAssetResourceLoadingRequest
         let requestedOffset: Int64
         let requestedLength: Int64
@@ -106,7 +106,7 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
-    fileprivate final class NetworkTask {
+    final class NetworkTask {
         let requestedOffset: Int64
         let requestedUpperBound: Int64?
         var range: Range<Int64>?
@@ -258,7 +258,7 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
-    fileprivate func startLoading(_ loadingRequest: AVAssetResourceLoadingRequest) {
+    func startLoading(_ loadingRequest: AVAssetResourceLoadingRequest) {
         guard !cancelled else {
             loadingRequest.finishLoading(with: CancellationError())
             return
@@ -420,7 +420,7 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
-    fileprivate func receiveResponse(
+    func receiveResponse(
         _ response: URLResponse,
         for networkTask: NetworkTask,
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
@@ -731,7 +731,7 @@ final class CachingAudioResourceLoader: NSObject {
         loadingRequest.finishLoading()
     }
 
-    fileprivate func receive(_ data: Data, for networkTask: NetworkTask) {
+    func receive(_ data: Data, for networkTask: NetworkTask) {
         guard let responseStart = networkTask.responseStart,
               let range = networkTask.range else {
             failRequests(for: networkTask, with: CachingAudioResourceLoaderError.unexpectedContentRange(nil))
@@ -792,7 +792,7 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
-    fileprivate func complete(_ networkTask: NetworkTask, error: Error?) {
+    func complete(_ networkTask: NetworkTask, error: Error?) {
         if let error, retryOnTwinHost(networkTask, after: error) { return }
         if let taskID = networkTask.task?.taskIdentifier {
             pendingTasks.removeValue(forKey: taskID)
@@ -893,7 +893,7 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
-    fileprivate func cancelNetworkTasks() {
+    func cancelNetworkTasks() {
         for networkTask in pendingTasks.values {
             networkTask.task?.cancel()
             if let scheduledRangeID = networkTask.scheduledRangeID {
@@ -903,7 +903,7 @@ final class CachingAudioResourceLoader: NSObject {
         pendingTasks.removeAll()
     }
 
-    fileprivate func finishCacheIfReady() {
+    func finishCacheIfReady() {
         guard !cachingDisabled,
               !cacheCommitStarted,
               pendingTasks.isEmpty,

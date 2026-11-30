@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-fileprivate struct DebugGroup<Content: View>: View {
+internal struct DebugGroup<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -24,7 +24,7 @@ fileprivate struct DebugGroup<Content: View>: View {
     }
 }
 
-fileprivate struct DebugRow: View {
+internal struct DebugRow: View {
     let label: String
     let value: String
 
