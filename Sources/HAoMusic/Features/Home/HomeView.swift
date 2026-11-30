@@ -161,7 +161,7 @@ struct HomeView: View {
             }
 
             if isNetease, !model.recommendPlaylists.isEmpty {
-                Shelf(title: "推荐歌单", rowHeight: Self.homeCoverShelfHeight, largeTitle: true) {
+                Shelf(title: "推荐歌单", largeTitle: true, rowHeight: Self.homeCoverShelfHeight) {
                     ForEach(Array(model.recommendPlaylists.prefix(12).enumerated()), id: \.element.id) { index, playlist in
                         playlistCard(playlist)
                             .staggeredAppearance(index: index, id: "home-rec-\(playlist.id)")
@@ -170,7 +170,7 @@ struct HomeView: View {
             }
 
             if isNetease, !model.radarPlaylists.isEmpty {
-                Shelf(title: "雷达歌单", rowHeight: Self.homeCoverShelfHeight, largeTitle: true) {
+                Shelf(title: "雷达歌单", largeTitle: true, rowHeight: Self.homeCoverShelfHeight) {
                     ForEach(model.radarPlaylists) { radar in
                         NavigationLink(value: Destination.radarPlaylist(radar.id)) {
                             CoverCardBody(
@@ -252,7 +252,7 @@ struct HomeView: View {
             }
 
             if isNetease, !model.topArtists.isEmpty {
-                Shelf(title: "推荐歌手", rowHeight: Self.homeArtistShelfHeight, largeTitle: true) {
+                Shelf(title: "推荐歌手", largeTitle: true, rowHeight: Self.homeArtistShelfHeight) {
                     ForEach(model.topArtists) { artist in
                         ArtistCard(artist: artist, size: 160) {
                             openDestination(.artist(artist.id))
@@ -334,9 +334,7 @@ struct HomeView: View {
             if account.isLoggedIn, account.provider != .qq,
                model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "最近播放", largeTitle: true) {
-                        openDestination(.recents)
-                    }
+                    SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
                     .padding(.horizontal, Theme.Layout.contentInset)
                     if model.recentsLoading && model.recentPlays.isEmpty {
                         SongRowsSkeleton()
@@ -498,9 +496,7 @@ struct HomeView: View {
     /// horizontally like the other song shelves. The header opens the full list.
     private var trendingSection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "近期热播", largeTitle: true) {
-                openDestination(.trending(model.trendingSongs))
-            }
+            SectionHeader(title: "近期热播", action: { openDestination(.trending(model.trendingSongs)) }, largeTitle: true)
             .padding(.horizontal, Theme.Layout.contentInset)
             songColumnShelf(tracks: Array(model.trendingSongs.prefix(30)), rowsPerColumn: 3)
         }

@@ -32,9 +32,7 @@ struct HomeToplistsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "排行榜", largeTitle: true) {
-                openDestination(.toplists)
-            }
+            SectionHeader(title: "排行榜", action: { openDestination(.toplists) }, largeTitle: true)
             .padding(.horizontal, Theme.Layout.contentInset)
 
             GeometryReader { geometry in
