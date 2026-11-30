@@ -507,6 +507,9 @@ struct LocalMusicView: View {
 /// (No lease like the download side exists for local files; whether an
 /// already-open AVPlayer item would have survived to the end of the song
 /// is a real-device question — see the W4 report.)
+/// Free function outside the @MainActor View, so it needs the annotation
+/// itself: it reads PlayerService.currentTrack and calls next()/pause().
+@MainActor
 private func movePlaybackOffDeletedTracks(_ ids: Set<Int>) -> String? {
     let player = PlayerService.shared
     guard let current = player.currentTrack,
@@ -524,6 +527,9 @@ private func movePlaybackOffDeletedTracks(_ ids: Set<Int>) -> String? {
 /// Confirm-dialog body for a deletion: the first few song names, so the
 /// user can see the scope instead of only a count, plus the warning that
 /// the files leave the phone.
+/// Free function outside the @MainActor View: annotated for the same
+/// reason (it reads LocalMusicStore.tracks).
+@MainActor
 private func removalMessage(for ids: Set<Int>) -> String {
     let names = LocalMusicStore.shared.tracks.filter { ids.contains($0.id) }.map(\.name)
     guard !names.isEmpty else { return "文件会从手机上删除。" }
