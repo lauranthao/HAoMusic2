@@ -1,0 +1,223 @@
+import SwiftUI
+
+/// Home ranking section: horizontally swiping chart cards, each with
+/// its cover header and ten ranked rows. Charts load their tracks lazily as
+/// their card appears; the header opens the all-charts page.
+struct HomeToplistsSection: View {
+    @ObservedObject var model: HomeViewModel
+    @Environment(\.openDestination) private var openDestination
+    private let player = PlayerService.shared
+
+    /// Widest a chart card gets on a phone: the column minus the peek of
+    /// the next card. (Local constant — no Theme token exists for it.)
+    private static let maxChartCardWidth: CGFloat = 357
+
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var chartRowHeight: CGFloat = 64
+    #else
+    private var chartRowHeight: CGFloat { 52 }
+    #endif
+
+    /// Divider plus the space above and below it.
+    private var dividerBlockHeight: CGFloat { Theme.Layout.shelfVerticalBreathing * 2 + 0.5 }
+
+    /// Chart header row, its divider block, then ten song rows 1pt apart.
+    private var toplistHeight: CGFloat {
+        chartRowHeight + dividerBlockHeight + chartRowHeight * 10 + 9
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+            SectionHeader(title: "排行榜") {
+                openDestination(.toplists)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+
+            GeometryReader { geometry in
+                // Same column geometry as the song shelves: the track is
+                // inset by trackListInset, so the chart artwork lands on
+                // the contentInset line like the cover cards.
+                let available = geometry.size.width - 2 * Theme.Layout.trackListInset
+                #if os(iOS)
+                let peek: CGFloat = UIDevice.current.userInterfaceIdiom == .phone && model.toplists.count > 1 ? Theme.Spacing.section : 0
+                #else
+                let peek: CGFloat = 0
+                #endif
+                let width = max(1, min(Self.maxChartCardWidth, available - peek))
+                SectionShelfScroll(edgeInset: Theme.Layout.trackListInset) {
+                    ForEach(model.toplists) { chart in
+                        HomeToplistPreview(
+                            chart: chart,
+                            rowHeight: chartRowHeight,
+                            reservedHeight: toplistHeight,
+                            tracks: model.toplistTracks[chart.id],
+                            previousRanks: model.toplistPreviousRanks[chart.id] ?? [:],
+                            growthRatios: model.toplistGrowthRatios[chart.id] ?? [:],
+                            failed: model.failedToplistIDs.contains(chart.id),
+                            onRetry: { Task { await model.retryToplistTracks(id: chart.id) } },
+                            onOpen: { openDestination(.playlist(chart.id)) },
+                            onPlay: { track, tracks in
+                                player.play(tracks: tracks, source: .playlist(chart.id), startAt: track,
+                                            context: .playlist(id: chart.id, name: chart.name))
+                            }
+                        )
+                        .equatable()
+                        .frame(width: width)
+                        .task { await model.loadToplistTracks(id: chart.id) }
+                    }
+                }
+            }
+            // The card carries 10pt of padding on each side (see
+            // HomeToplistPreview) and the container adds 6pt of breathing
+            // room above and below; the reserved height grows by the same.
+            .frame(height: model.toplists.isEmpty ? 0 : toplistHeight + 20 + 2 * Theme.Layout.shelfVerticalBreathing)
+        }
+    }
+}
+
+/// Equatable on its data only: one chart finishing its load must not rebuild
+/// the ten rows of every other chart.
+private struct HomeToplistPreview: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chart.id == rhs.chart.id && lhs.chart.name == rhs.chart.name
+            && lhs.chart.coverImgUrl == rhs.chart.coverImgUrl
+            && lhs.chart.updateFrequency == rhs.chart.updateFrequency
+            && lhs.rowHeight == rhs.rowHeight && lhs.reservedHeight == rhs.reservedHeight
+            && lhs.failed == rhs.failed
+            && lhs.tracks?.map(\.id) == rhs.tracks?.map(\.id)
+            && lhs.previousRanks == rhs.previousRanks && lhs.growthRatios == rhs.growthRatios
+    }
+
+    let chart: ToplistItem
+    let rowHeight: CGFloat
+    let reservedHeight: CGFloat
+    let tracks: [Track]?
+    let previousRanks: [Int: Int]
+    let growthRatios: [Int: Double]
+    let failed: Bool
+    let onRetry: () -> Void
+    let onOpen: () -> Void
+    let onPlay: (Track, [Track]) -> Void
+
+    static let dividerBlockHeight: CGFloat = Theme.Layout.shelfVerticalBreathing * 2 + 0.5
+
+    private var contentMinHeight: CGFloat { reservedHeight - rowHeight - Self.dividerBlockHeight }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The chart header is laid out exactly like a song row.
+            Button(action: onOpen) {
+                HStack(spacing: Theme.Spacing.control) {
+                    CachedAsyncImage(url: chart.coverImgUrl?.resizedImageURL(160), animated: false)
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                        Text(chart.name)
+                            .font(Theme.Typography.cardTitle)
+                            .lineLimit(1)
+                        if let frequency = chart.updateFrequency, !frequency.isEmpty {
+                            Text(frequency)
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: TrackRow.chartRankColumnWidth)
+                }
+                .padding(.horizontal, Theme.Layout.trackRowHorizontalInset)
+                .foregroundStyle(.primary)
+                .frame(height: rowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, Theme.Layout.shelfVerticalBreathing)
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 0.5)
+                .padding(.horizontal, Theme.Layout.trackRowHorizontalInset)
+                .padding(.bottom, Theme.Layout.shelfVerticalBreathing)
+            if let tracks, !tracks.isEmpty {
+                LazyVStack(spacing: 1) {
+                    ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { index, track in
+                        TrackRow(track: track, index: index + 1, style: .compact,
+                                 chartRank: index + 1, previousChartRank: previousRanks[track.id],
+                                 chartGrowthRatio: growthRatios[track.id]) {
+                            onPlay(track, tracks)
+                        }
+                        .accessibilityLabel("第 \(index + 1) 名，\(track.name)，\(track.artistNames)")
+                    }
+                }
+            } else if failed {
+                VStack(spacing: Theme.Spacing.control) {
+                    Text("榜单歌曲加载失败")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                    Button("重试", action: onRetry)
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else if tracks != nil {
+                Text("暂无榜单歌曲")
+                    .font(Theme.Typography.secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else {
+                // One skeleton per card, not one "正在加载榜单" label per
+                // card: up to five identical loading rows was the old look.
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(0..<10, id: \.self) { _ in
+                        HStack(spacing: Theme.Spacing.control) {
+                            SkeletonView(cornerRadius: Theme.Radius.small)
+                                .frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                SkeletonView(cornerRadius: Theme.Radius.badge)
+                                    .frame(width: 160, height: 12)
+                                SkeletonView(cornerRadius: Theme.Radius.badge)
+                                    .frame(width: 110, height: 10)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, Theme.Spacing.small)
+                        .frame(height: rowHeight)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            }
+        }
+        // One card treatment for charts everywhere (see Explore
+        // ToplistGrid): quiet .primary 0.04 fill. Radius 16 with 10pt of
+        // padding leaves the 6pt artwork radius exactly on the nested
+        // rule (16 − 10 = 6).
+        .padding(10)
+        .background(.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous))
+    }
+}
+
+/// Full list for the 近期热播 shelf.
+struct TrendingSongsView: View {
+    let tracks: [Track]
+
+    var body: some View {
+        TrackListScrollView(trackIDs: tracks.map(\.id)) {
+            EmptyView()
+        } rows: { layout in
+            TrackListView(tracks: tracks, source: .none, layout: layout)
+                .padding(.horizontal, Theme.Layout.contentInset - 10)
+        } footer: {
+            PlayerClearanceSpacer()
+        }
+        .navigationTitle("近期热播")
+        // Plain background: cover bleed lives only behind the player and
+        // detail headers, never as a full-page tint.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}

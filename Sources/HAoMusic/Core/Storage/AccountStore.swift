@@ -19,6 +19,13 @@ final class AccountStore: ObservableObject {
     /// Cleared on the next successful load; a network reconnect already
     /// re-runs the load.
     @Published private(set) var libraryErrorMessage: String?
+    /// The last sublists (liked albums / followed artists) load failure,
+    /// if any, so 我的收藏 can show a retry instead of an empty list.
+    /// Cleared when a load starts and on the next successful load; a
+    /// failed load keeps the previous lists. Only failures of fetches
+    /// this provider supports count — 酷狗 has no liked-albums endpoint,
+    /// so its unsupported albums fetch is not a failure.
+    @Published private(set) var sublistsErrorMessage: String?
 
     var isLoggedIn: Bool { hasAuthCookie && profile != nil }
     private var currentAuthenticationFingerprint: String? {
@@ -308,7 +315,9 @@ final class AccountStore: ObservableObject {
     }
 
     func refreshSublists() async {
-        guard isLoggedIn else { likedAlbums = []; likedArtists = []; return }
+        guard isLoggedIn else { likedAlbums = []; likedArtists = []; sublistsErrorMessage = nil; return }
+        // 开始加载时清零：上一次的失败态不留到新一次加载。
+        sublistsErrorMessage = nil
         let scope = offlineScope
         let albums: [AlbumSummary]?
         let artists: [ArtistSummary]?
@@ -322,6 +331,15 @@ final class AccountStore: ObservableObject {
             (albums, artists) = await (fetchedAlbums, fetchedArtists)
         }
         guard scope == offlineScope else { return }
+        // 取消不记错：取消只是不写回，不是加载失败。
+        guard !Task.isCancelled else { return }
+        // 只把本平台支持的项计入失败：酷狗没有收藏专辑接口
+        // （MusicServiceCatalog collectionAlbums 的 kugou 为 nil），
+        // collectionAlbums() 会直接抛 unsupported，那不是失败。
+        let albumsFailed = provider.supports(.collectionAlbums) && albums == nil
+        let artistsFailed = provider.supports(.collectionArtists) && artists == nil
+        sublistsErrorMessage = (albumsFailed || artistsFailed)
+            ? String(localized: "收藏加载失败，请检查网络后重试") : nil
         likedAlbums = albums ?? likedAlbums
         likedArtists = artists ?? likedArtists
     }
@@ -454,6 +472,8 @@ final class AccountStore: ObservableObject {
             userPlaylists = []
             likedAlbums = []
             likedArtists = []
+            // The sublists error belongs to the old account's lists.
+            sublistsErrorMessage = nil
             PlayerService.shared.activateAccount(scope: offlineScope)
         }
         DownloadManager.shared.activate(accountScope: offlineScope)

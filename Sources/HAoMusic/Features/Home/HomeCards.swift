@@ -1,0 +1,164 @@
+import SwiftUI
+
+// MARK: - Feature card
+
+struct FeatureCard: View {
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey? = nil
+    let icon: String
+    var coverURL: URL?
+    var showsDate = false
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let coverURL {
+                CachedAsyncImage(url: coverURL)
+                    .frame(width: 230, height: 132)
+                LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.68)],
+                               startPoint: .top, endPoint: .bottom)
+            } else {
+                // No cover: the shared red accent gradient, no hue faces,
+                // no white halo (the halo was the only light on the card).
+                Theme.accentGradient
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                ZStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.white)
+                    if showsDate {
+                        Text("\(Calendar.current.component(.day, from: .now))")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .offset(y: 3)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Text(title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                // Subtitles were marketing copy ("根据你的口味生成" and
+                // friends) — cut. Only factual text stays, so the card
+                // carries icon + title; white on the red gradient under
+                // the 0.68 black scrim is ~7:1.
+                if let subtitle {
+                    Text(subtitle)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                }
+            }
+            .padding(Theme.Spacing.component)
+            .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+        }
+        .frame(width: 230, height: 132)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+/// Card body without its own Button wrapper (for use inside NavigationLink).
+struct CoverCardBody: View {
+    let coverURL: URL?
+    let title: String
+    var subtitle: String?
+    var playCount: Int = 0
+    var size: CGFloat = Theme.Layout.cardSize
+    var titleLineLimit = 2
+    var onPlay: (() -> Void)?
+
+    @State private var isHovering = false
+    @Environment(\.flexibleCardWidth) private var flexibleWidth
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            artwork
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if playCount > 0 {
+                        PlayCountBadge(count: playCount)
+                            .padding(Theme.Spacing.small)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let onPlay {
+                        PlayOverlayButton(visible: isHovering, action: onPlay)
+                            .padding(Theme.Spacing.small)
+                    }
+                }
+
+            Text(title)
+                .font(Theme.Typography.cardTitle)
+                .lineLimit(titleLineLimit)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(Theme.Typography.caption)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+        .contentShape(Rectangle())
+        #if os(macOS)
+        .onHover { isHovering = $0 }
+        #endif
+    }
+
+    @ViewBuilder
+    private var artwork: some View {
+        if flexibleWidth {
+            CachedAsyncImage(url: coverURL)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+        } else {
+            CachedAsyncImage(url: coverURL)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Skeleton for a song-row shelf (地区热门 / 喜欢的歌手推荐 / discovery
+/// song slots): three rows of artwork + two text lines, the same shape as
+/// the TrackListView rows that will replace it. Shared with
+/// HomeDiscoverySections so every song shelf loads the same way.
+struct SongRowsSkeleton: View {
+    var rows = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(0..<rows, id: \.self) { _ in
+                HStack(spacing: Theme.Spacing.control) {
+                    SkeletonView(cornerRadius: Theme.Radius.small)
+                        .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        SkeletonView(cornerRadius: Theme.Radius.badge)
+                            .frame(width: 160, height: 12)
+                        SkeletonView(cornerRadius: Theme.Radius.badge)
+                            .frame(width: 110, height: 10)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, Theme.Spacing.small)
+                #if os(iOS)
+                .frame(height: 64)
+                #else
+                .frame(height: 52)
+                #endif
+            }
+        }
+        .padding(.horizontal, Theme.Layout.contentInset - Theme.Spacing.small)
+    }
+}

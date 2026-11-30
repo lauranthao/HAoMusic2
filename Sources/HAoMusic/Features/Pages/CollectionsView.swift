@@ -38,6 +38,12 @@ struct CollectionsView: View {
                 if isLoading, account.likedAlbums.isEmpty, account.likedArtists.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
+                } else if let sublistsError = account.sublistsErrorMessage,
+                          account.likedAlbums.isEmpty, account.likedArtists.isEmpty {
+                    // 失败但有旧收藏时保留旧内容（与最近播放页一致）：
+                    // 只有两边都空才整页报错 + 重试。
+                    ErrorStateView(message: sublistsError) { Task { await load() } }
+                        .frame(minHeight: 300)
                 } else {
                     switch tab {
                     case .albums:
@@ -94,8 +100,14 @@ struct CollectionsView: View {
         }
         .navigationTitle("我的收藏")
         .task {
-            await account.refreshSublists()
-            isLoading = false
+            await load()
         }
+    }
+
+    /// The page's only load path: initial load and error retry share it.
+    private func load() async {
+        isLoading = true
+        await account.refreshSublists()
+        isLoading = false
     }
 }
