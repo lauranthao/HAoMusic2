@@ -49,6 +49,9 @@ private enum LocalMusicImportOutcome {
     case duplicate
     case unsupported(String)
     case unreadable(String)
+    /// The running import was cancelled (timeout path included): the
+    /// current destination was removed and the batch stops here.
+    case cancelled
 }
 
 /// Local music library: audio files in Documents/LocalMusic, indexed by
@@ -78,16 +81,40 @@ final class LocalMusicStore: ObservableObject {
 
     private var recentRecords: [RecentPlayRecord] = []
 
+    /// Destination file names currently being copied in. `reconcile()`
+    /// skips these, so a half-written file is never adopted as a song.
+    private var importingFileNames: Set<String> = []
+    /// Adopted entries (Files-app drops, copy leftovers) that still have to
+    /// pass the `AVURLAsset` duration check in `validateAdoptedEntries()`.
+    private var pendingValidationIDs: Set<Int> = []
+    /// Files proven unreadable, by "fileName#fileSize". They stay out of the
+    /// library until replaced by a file with a different size.
+    private var damagedFileKeys: Set<String> = []
+    /// Metadata failures per entry in this launch; caps automatic retries.
+    private var metadataFailureCounts: [Int: Int] = [:]
+    /// The background validation/retry work kicked off by `refresh()`; a new
+    /// refresh cancels the previous one instead of stacking retries.
+    private var backgroundRefreshTask: Task<Void, Never>?
+
+    private static let metadataRetryLimit = 3
+    private static let metadataRetryBatchSize = 5
+    private static let damagedFilesDefaultsKey = "LocalMusicDamagedFiles"
+
     private var directory: URL { Self.localMusicDirectory }
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
+    private var backupURL: URL { directory.appendingPathComponent("index.json.bak") }
     private var recentURL: URL { directory.appendingPathComponent("recent.json") }
 
     init() {
         try? FileManager.default.createDirectory(
             at: Self.localMusicDirectory, withIntermediateDirectories: true)
+        loadDamagedFileKeys()
         loadIndex()
         loadRecent()
-        Task { await self.fillMissingMetadata() }
+        Task {
+            await self.fillMissingMetadata()
+            await self.validateAdoptedEntries()
+        }
     }
 
     // MARK: - Derived library
@@ -134,11 +161,16 @@ final class LocalMusicStore: ObservableObject {
         importProgress = (done: 0, total: urls.count)
         defer { importProgress = nil }
         for url in urls {
+            if Task.isCancelled { break }
             switch await importOne(url) {
             case .imported: result.imported += 1
             case .duplicate: result.duplicates += 1
             case .unsupported(let reason): result.unsupported.append(reason)
             case .unreadable(let reason): result.unreadable.append(reason)
+            case .cancelled:
+                // Batch stops here; the partial result stands and the
+                // current destination was already removed by the copy layer.
+                return result
             }
             importProgress = (
                 done: result.imported + result.duplicates
@@ -160,7 +192,10 @@ final class LocalMusicStore: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         if scoped {
-            await Self.waitForUbiquitousDownloadIfNeeded(url)
+            guard await Self.waitForUbiquitousDownloadIfNeeded(url) else {
+                if Task.isCancelled { return .cancelled }
+                return .unreadable("\(rawName)：iCloud 文件 90 秒内未下载完，请联网后重试")
+            }
         }
 
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -170,13 +205,26 @@ final class LocalMusicStore: ObservableObject {
 
         let destName = uniqueFileName(rawName)
         let dest = directory.appendingPathComponent(destName)
+        importingFileNames.insert(destName)
+        defer { importingFileNames.remove(destName) }
         do {
             try await Self.copyWithTimeout(from: url, to: dest)
+        } catch is CancellationError {
+            return .cancelled
         } catch {
             return .unreadable("\(rawName)：\(error.localizedDescription)")
         }
 
-        let destSize = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? size
+        // The copy reported success, but only trust it after checking the
+        // destination actually exists and is complete; a timeout race or a
+        // truncated source must never be reported as imported.
+        let destSize = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard FileManager.default.fileExists(atPath: dest.path),
+              destSize > 0,
+              size == 0 || destSize == size else {
+            try? FileManager.default.removeItem(at: dest)
+            return .unreadable("\(rawName)：拷贝后文件不完整，请重试")
+        }
         let entry = LocalMusicEntry(
             id: nextID(from: entries),
             fileName: destName,
@@ -224,21 +272,76 @@ final class LocalMusicStore: ObservableObject {
         saveRecent()
     }
 
+    // MARK: - Refresh
+
+    /// Re-scans Documents/LocalMusic for files added or removed outside the
+    /// app (e.g. dropped in via the Files app while HAo Music was in the
+    /// background). Reuses the same reconcile logic as `loadIndex()`, but
+    /// starts from the in-memory entries, so an in-progress import is never
+    /// dropped and a file still being copied in is skipped until its copy
+    /// finishes. Newly adopted files are validated before they are listed
+    /// as playable, and zero-duration entries get a capped metadata retry.
+    func refresh() {
+        reconcile(loaded: entries)
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = Task {
+            await self.validateAdoptedEntries()
+            await self.retryMissingMetadata()
+        }
+    }
+
     // MARK: - Index + reconcile
 
     private func loadIndex() {
         var loaded: [LocalMusicEntry] = []
-        if let data = try? Data(contentsOf: indexURL),
-           let decoded = try? JSONDecoder().decode([LocalMusicEntry].self, from: data) {
-            loaded = decoded
+        if let data = try? Data(contentsOf: indexURL) {
+            if let decoded = try? JSONDecoder().decode([LocalMusicEntry].self, from: data) {
+                loaded = decoded
+            } else if let backupData = try? Data(contentsOf: backupURL),
+                      let backupDecoded = try? JSONDecoder().decode([LocalMusicEntry].self, from: backupData) {
+                // The last good index survived in index.json.bak: ids and
+                // recent plays keep working, and the corrupt file is kept
+                // aside for diagnosis instead of being overwritten.
+                loaded = backupDecoded
+                quarantineCorruptIndex()
+                ToastCenter.shared.show(String(localized: "本地曲库索引损坏，已从备份恢复"))
+            } else {
+                // No usable backup: quarantine the corrupt file, rebuild
+                // from the files on disk, and say so. The rebuild assigns
+                // new ids, so the old recent-play records would attach to
+                // the wrong songs — drop them instead of keeping stale ids.
+                quarantineCorruptIndex()
+                recentRecords = []
+                try? FileManager.default.removeItem(at: recentURL)
+                saveRecent()
+                ToastCenter.shared.show(String(localized: "本地曲库索引损坏，已按文件重建，最近播放丢失"))
+            }
         }
-        // Drop entries whose file is gone.
-        loaded = loaded.filter {
+        reconcile(loaded: loaded)
+    }
+
+    /// Moves a corrupt `index.json` aside instead of overwriting it, so the
+    /// data is not lost silently.
+    private func quarantineCorruptIndex() {
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let dest = directory.appendingPathComponent("index.json.corrupt-\(stamp)")
+        try? FileManager.default.moveItem(at: indexURL, to: dest)
+    }
+
+    /// Shared reconcile step for `loadIndex()` (cold start, base = disk
+    /// index) and `refresh()` (base = in-memory entries, so an in-progress
+    /// import is never dropped). Drops entries whose file is gone and
+    /// adopts supported files with no entry (e.g. dropped in via Files).
+    /// Adoption is a light validation, not a blind extension check: zero-byte
+    /// files (the usual leftover of an interrupted copy) and files already
+    /// proven unreadable never enter the library; adopted files still have
+    /// to pass the `AVURLAsset` duration check in `validateAdoptedEntries()`.
+    private func reconcile(loaded: [LocalMusicEntry]) {
+        var result = loaded.filter {
             FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.fileName).path)
         }
-        // Adopt supported files that have no index entry (e.g. dropped in
-        // via the Files app); dateAdded falls back to the file creation date.
-        let known = Set(loaded.map(\.fileName))
+        let known = Set(result.map(\.fileName))
         if let files = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
@@ -246,26 +349,45 @@ final class LocalMusicStore: ObservableObject {
         ) {
             for url in files
             where Self.supportedExtensions.contains(url.pathExtension.lowercased())
-                && !known.contains(url.lastPathComponent) {
+                && !known.contains(url.lastPathComponent)
+                && !importingFileNames.contains(url.lastPathComponent) {
                 let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
-                loaded.append(LocalMusicEntry(
-                    id: nextID(from: loaded),
+                let fileSize = values?.fileSize ?? 0
+                guard fileSize > 0 else { continue }
+                guard !damagedFileKeys.contains(
+                    Self.damagedKey(fileName: url.lastPathComponent, fileSize: fileSize)) else { continue }
+                let entry = LocalMusicEntry(
+                    id: nextID(from: result),
                     fileName: url.lastPathComponent,
-                    fileSize: values?.fileSize ?? 0,
+                    fileSize: fileSize,
                     title: url.deletingPathExtension().lastPathComponent,
                     artist: "",
                     album: "",
                     durationMS: 0,
                     dateAdded: values?.creationDate ?? Date()
-                ))
+                )
+                result.append(entry)
+                pendingValidationIDs.insert(entry.id)
             }
         }
-        entries = loaded.sorted { $0.dateAdded > $1.dateAdded }
+        entries = result.sorted { $0.dateAdded > $1.dateAdded }
         saveIndex()
     }
 
     private func saveIndex() {
-        try? JSONEncoder().encode(entries).write(to: indexURL, options: .atomic)
+        do {
+            // Rotate the last good index aside first, so a failed or
+            // half-written index can still be recovered from index.json.bak.
+            if FileManager.default.fileExists(atPath: indexURL.path) {
+                try? FileManager.default.removeItem(at: backupURL)
+                try? FileManager.default.copyItem(at: indexURL, to: backupURL)
+            }
+            let data = try JSONEncoder().encode(entries)
+            try data.write(to: indexURL, options: .atomic)
+        } catch {
+            NSLog("LocalMusicStore: failed to save index.json: \(error)")
+            ToastCenter.shared.show(String(localized: "本地曲库索引保存失败，重启后可能丢失新导入的歌曲"))
+        }
     }
 
     private func loadRecent() {
@@ -324,12 +446,15 @@ final class LocalMusicStore: ObservableObject {
     }
 
     /// Reads duration and tags for one entry in the background. Each file
-    /// gets 10 seconds; a failure is left as-is, never retried, and never
-    /// blocks import.
+    /// gets 10 seconds; a failure is recorded (not silently forgotten) and
+    /// retried later by `retryMissingMetadata()`, but never blocks import.
     private func fillMetadata(for id: Int) async {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         let url = directory.appendingPathComponent(entry.fileName)
-        guard let meta = await Self.readMetadata(url: url) else { return }
+        guard let meta = await Self.readMetadata(url: url) else {
+            metadataFailureCounts[id, default: 0] += 1
+            return
+        }
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         var updated = entries[index]
         var changed = false
@@ -353,6 +478,38 @@ final class LocalMusicStore: ObservableObject {
             entries[index] = updated
             saveIndex()
         }
+        if updated.durationMS == 0 {
+            metadataFailureCounts[id, default: 0] += 1
+        } else {
+            metadataFailureCounts[id] = 0
+        }
+    }
+
+    /// One more metadata pass for entries whose duration was never read.
+    /// Bounded on purpose: at most `maxCount` entries per call, and an entry
+    /// that already failed `metadataRetryLimit` times in this launch is left
+    /// alone until the next launch (or a manual retry) — no unbounded
+    /// background retry loop. Runs when the local music page is opened
+    /// (via `refresh()`) and after a foreground return.
+    func retryMissingMetadata(maxCount: Int = Self.metadataRetryBatchSize) async {
+        let ids = entries
+            .filter { $0.durationMS == 0 }
+            .filter { (metadataFailureCounts[$0.id] ?? 0) < Self.metadataRetryLimit }
+            .filter { !pendingValidationIDs.contains($0.id) }
+            .prefix(maxCount)
+            .map(\.id)
+        for id in ids {
+            if Task.isCancelled { break }
+            await fillMetadata(for: id)
+        }
+    }
+
+    /// Manual retry for one row (the "重新读取信息" entry on a
+    /// 0-duration row). The user asked explicitly, so the per-launch
+    /// failure cap does not apply here.
+    func retryMetadata(for id: Int) async {
+        metadataFailureCounts[id] = 0
+        await fillMetadata(for: id)
     }
 
     private nonisolated static func readMetadata(url: URL) async -> FileMetadata? {
@@ -386,28 +543,106 @@ final class LocalMusicStore: ObservableObject {
         )
     }
 
-    // MARK: - Copy
+    // MARK: - Adopted-file validation
 
-    /// Waits up to 90 seconds for an iCloud file to download, polling every
-    /// 0.5 seconds. Only called for security-scoped source URLs.
-    private nonisolated static func waitForUbiquitousDownloadIfNeeded(_ url: URL) async {
-        let status = (try? url.resourceValues(
-            forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus)
-        guard let status, status != .current else { return }
-        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
-        for _ in 0 ..< (downloadWaitSeconds * 2) {
-            let current = (try? url.resourceValues(
-                forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus)
-            if current == .current { return }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+    /// Checks the files `reconcile()` just adopted (Files-app drops,
+    /// leftovers of an interrupted copy) with a real `AVURLAsset` duration
+    /// probe. A file AVFoundation cannot read a duration from — even after
+    /// a full 10-second attempt — is a truncated or damaged leftover, not a
+    /// song: it is removed from the library and remembered by name + size,
+    /// so the next launch does not adopt it again. The file itself is left
+    /// on disk; replacing it with a good file (different size) re-adopts it.
+    /// Imported files never go through this: their copy was already verified
+    /// in `importOne`, and a metadata failure there is retried, not fatal.
+    private func validateAdoptedEntries() async {
+        guard !pendingValidationIDs.isEmpty else { return }
+        let ids = Array(pendingValidationIDs)
+        var removedNames: [String] = []
+        for id in ids {
+            if Task.isCancelled { break }
+            pendingValidationIDs.remove(id)
+            guard let entry = entries.first(where: { $0.id == id }) else { continue }
+            let url = directory.appendingPathComponent(entry.fileName)
+            if await Self.probeDurationMS(url: url) != nil {
+                await fillMetadata(for: id)
+                continue
+            }
+            entries.removeAll { $0.id == id }
+            damagedFileKeys.insert(Self.damagedKey(fileName: entry.fileName, fileSize: entry.fileSize))
+            removedNames.append(entry.fileName)
+        }
+        if !removedNames.isEmpty {
+            persistDamagedFileKeys()
+            saveIndex()
+            ToastCenter.shared.show("\(removedNames.count) 首损坏文件未加入曲库")
         }
     }
 
-    /// Copies with a 180-second cap; on timeout the partial destination is
-    /// removed.
+    /// Duration-only probe for validation: loads just `.duration` from an
+    /// `AVURLAsset`, with the same 10-second cap as `readMetadata`. Returns
+    /// nil when no valid duration can be read.
+    private nonisolated static func probeDurationMS(url: URL) async -> Int? {
+        await withTaskGroup(of: Int?.self) { group in
+            group.addTask {
+                let asset = AVURLAsset(url: url)
+                guard let duration = try? await asset.load(.duration) else { return nil }
+                let seconds = duration.seconds
+                return seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : nil
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: metadataTimeoutSeconds * 1_000_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private static func damagedKey(fileName: String, fileSize: Int) -> String {
+        "\(fileName)#\(fileSize)"
+    }
+
+    private func loadDamagedFileKeys() {
+        damagedFileKeys = Set(UserDefaults.standard.stringArray(forKey: Self.damagedFilesDefaultsKey) ?? [])
+    }
+
+    private func persistDamagedFileKeys() {
+        UserDefaults.standard.set(Array(damagedFileKeys), forKey: Self.damagedFilesDefaultsKey)
+    }
+
+    // MARK: - Copy
+
+    /// Waits up to 90 seconds for an iCloud file to download, polling every
+    /// 0.5 seconds. Only called for security-scoped source URLs. Returns
+    /// whether the file is actually downloaded: `false` means the 90 seconds
+    /// ran out (or the wait was cancelled), and the caller must not copy the
+    /// placeholder — it reports the file unreadable instead.
+    private nonisolated static func waitForUbiquitousDownloadIfNeeded(_ url: URL) async -> Bool {
+        let status = (try? url.resourceValues(
+            forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus)
+        guard let status, status != .current else { return true }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        for _ in 0 ..< (downloadWaitSeconds * 2) {
+            if Task.isCancelled { return false }
+            let current = (try? url.resourceValues(
+                forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus)
+            if current == .current { return true }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return false
+    }
+
+    /// Copies with a 180-second cap, using a cancellable streaming copy:
+    /// the chunk loop checks `Task.isCancelled` on every chunk, so a timeout
+    /// or an explicit cancel actually stops the writer. On timeout/cancel
+    /// the group is drained first — the writer deletes the partial
+    /// destination itself as it unwinds — and the destination is removed
+    /// once more, so no half-copied file can survive to be adopted as a
+    /// ghost song on the next launch.
     private nonisolated static func copyWithTimeout(from src: URL, to dest: URL) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try Self.copyFile(from: src, to: dest) }
+            group.addTask { try Self.streamingCopy(from: src, to: dest) }
             group.addTask {
                 try await Task.sleep(nanoseconds: copyTimeoutSeconds * 1_000_000_000)
                 throw LocalMusicCopyTimeout()
@@ -416,6 +651,16 @@ final class LocalMusicStore: ObservableObject {
                 _ = try await group.next()
             } catch {
                 group.cancelAll()
+                // Drain: wait until the writer has actually stopped before
+                // touching the destination, or it recreates the file after
+                // we delete it.
+                drainLoop: while true {
+                    do {
+                        if try await group.next() == nil { break drainLoop }
+                    } catch {
+                        break drainLoop
+                    }
+                }
                 try? FileManager.default.removeItem(at: dest)
                 throw error
             }
@@ -423,17 +668,13 @@ final class LocalMusicStore: ObservableObject {
         }
     }
 
-    /// Direct copy first; on failure falls back to a coordinated streaming
-    /// copy (256 KB buffer) so files from other providers still import.
-    private nonisolated static func copyFile(from src: URL, to dest: URL) throws {
-        do {
-            try FileManager.default.copyItem(at: src, to: dest)
-        } catch {
-            try coordinatedCopy(from: src, to: dest)
-        }
-    }
-
-    private nonisolated static func coordinatedCopy(from src: URL, to dest: URL) throws {
+    /// Streaming copy through NSFileCoordinator (so files from other
+    /// providers still import). Checks `Task.isCancelled` on every chunk;
+    /// on cancellation the partial destination is removed and a
+    /// `CancellationError` is thrown. Deliberately no
+    /// `FileManager.copyItem` fast path: a synchronous copy cannot be
+    /// stopped mid-flight, which is exactly the race this replaces.
+    private nonisolated static func streamingCopy(from src: URL, to dest: URL) throws {
         var coordinatorError: NSError?
         var copyError: Error?
         NSFileCoordinator().coordinate(
@@ -453,6 +694,7 @@ final class LocalMusicStore: ObservableObject {
                 defer { output.close() }
                 var buffer = [UInt8](repeating: 0, count: 256 * 1024)
                 while input.hasBytesAvailable {
+                    if Task.isCancelled { throw CancellationError() }
                     let read = input.read(&buffer, maxLength: buffer.count)
                     if read < 0 {
                         throw input.streamError ?? LocalMusicCopyError.streamFailed
@@ -460,6 +702,7 @@ final class LocalMusicStore: ObservableObject {
                     if read == 0 { break }
                     var written = 0
                     while written < read {
+                        if Task.isCancelled { throw CancellationError() }
                         let count = buffer.withUnsafeBytes { raw in
                             output.write(
                                 raw.baseAddress!.assumingMemoryBound(to: UInt8.self) + written,
@@ -475,7 +718,12 @@ final class LocalMusicStore: ObservableObject {
                 copyError = error
             }
         }
-        if let error = copyError { throw error }
+        if let error = copyError {
+            if error is CancellationError {
+                try? FileManager.default.removeItem(at: dest)
+            }
+            throw error
+        }
         if let error = coordinatorError { throw error }
     }
 }

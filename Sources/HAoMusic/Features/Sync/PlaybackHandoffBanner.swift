@@ -11,9 +11,9 @@ struct PlaybackHandoffBanner: View {
 
     private var activeSessionRecord: SyncRecord<PlaybackCheckpoint>? {
         guard !player.hasCurrentTrack,
-              let accountID = account.authenticatedAccountID else { return nil }
+              let accountID = account.authenticatedPlaybackAccountID else { return nil }
         return sync.sessions.first { record in
-            guard let session = record.payload, session.accountID == accountID else { return false }
+            guard let session = record.payload, PlaybackSession.canonicalAccountID(session.accountID) == accountID else { return false }
             return record.id != dismissedRecordID
         }
     }

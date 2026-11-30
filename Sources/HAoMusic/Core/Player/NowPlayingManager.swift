@@ -220,7 +220,12 @@ final class NowPlayingManager {
             AccountStore.shared.isLiked(track.id)
     }
 
-    func updateMetadata(for track: Track, duration: TimeInterval) {
+    /// - Parameter playbackRate: the rate to declare on the lock screen.
+    ///   Defaults to 1.0 (playing), preserving every existing call site.
+    ///   Pass 0 while a track is still resolving (05-F10) or when restoring
+    ///   a queue without resuming (05-F2): metadata is published but the
+    ///   lock screen shows paused instead of claiming playback.
+    func updateMetadata(for track: Track, duration: TimeInterval, playbackRate: Double = 1.0) {
         #if os(iOS)
         // A session can lose its active slot while playback was stopped;
         // claim it again as soon as a new track is put up. The player may not
@@ -233,13 +238,13 @@ final class NowPlayingManager {
             MPMediaItemPropertyAlbumTitle: track.album.name,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playbackRate,
             // Declare the session as audio so system surfaces treat it as a
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         infoCenter.nowPlayingInfo = info
-        infoCenter.playbackState = .playing
+        infoCenter.playbackState = playbackRate > 0 ? .playing : .paused
         refreshLikeState()
 
         artworkTask?.cancel()

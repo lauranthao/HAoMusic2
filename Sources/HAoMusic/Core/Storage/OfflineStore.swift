@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Downloaded audio on disk plus the SQLite index that describes it. Every
 /// file arrives whole from a finished transfer, is verified in a staging
@@ -7,6 +8,7 @@ actor OfflineStore {
     static let shared = OfflineStore(directory: HAoPaths.applicationSupport.appendingPathComponent("Offline", isDirectory: true))
 
     nonisolated let directory: URL
+    private static let log = Logger(subsystem: "sb.moe.kumone", category: "offline-store")
     private let minimumFreeBytes: Int64
     private var database: OfflineAudioDatabase?
     /// Assets whose file is being moved into place, so two transfers of the
@@ -339,12 +341,36 @@ actor OfflineStore {
         }
     }
 
+    /// Row-by-row fallback when the whole-library scan fails: ids come from
+    /// the index alone (no payload decode), so one unreadable row cannot
+    /// take the rest of the library down. A row that still fails to decode
+    /// is skipped by `record(id:)`'s per-row tolerance and left quarantined.
+    private func rescueRecords(database db: OfflineAudioDatabase) throws -> [OfflineAudioRecord] {
+        var rescued: [OfflineAudioRecord] = []
+        for id in try db.recordIDs() {
+            if let record = try? db.record(id: id) { rescued.append(record) }
+        }
+        return rescued
+    }
+
     private func preparedDatabase() throws -> OfflineAudioDatabase {
         if let database { return database }
         try makeDirectory(directory)
         let db = try OfflineAudioDatabase(url: directory.appendingPathComponent("index.sqlite"))
         // Recover interrupted verifications and discard deletion tombstones.
-        for var record in try db.allRecords() {
+        // A whole-library scan that fails at the SQLite level must not take
+        // the offline library down with it: fall back to rescuing one row
+        // at a time by id. (A per-row decode failure no longer throws at
+        // all — see OfflineAudioDatabase.records — so reaching the fallback
+        // means the scan itself failed.)
+        let scannedRecords: [OfflineAudioRecord]
+        do {
+            scannedRecords = try db.allRecords()
+        } catch {
+            Self.log.error("Offline index: full scan failed (\(error.localizedDescription, privacy: .public)); rescuing rows one by one")
+            scannedRecords = try rescueRecords(database: db)
+        }
+        for var record in scannedRecords {
             switch record.state {
             case .deleting:
                 try removeFiles(record)

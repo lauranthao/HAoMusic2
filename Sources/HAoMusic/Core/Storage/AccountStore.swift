@@ -31,8 +31,21 @@ final class AccountStore: ObservableObject {
         }
     }
     var authenticatedAccountID: Int? {
+        // NetEase-only on purpose: login sync (LoginKey seal, MUSIC_U cookies)
+        // and the NetEase-only feature gates (comment likes, blacklist) read
+        // this value. Playback sync for every provider uses
+        // authenticatedPlaybackAccountID below instead.
         guard provider == .netease, isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
         return profile?.userId
+    }
+    /// Stable positive account identity for playback sync, for every provider.
+    /// Non-NetEase profile.userId values are negative identifier() hashes, so
+    /// the old NetEase-only accessor above made every non-NetEase sync resume
+    /// throw accountMismatch. Canonicalising here (and in validateAccess) is
+    /// what lets QQ/酷狗/汽水/波点 resume a synced session.
+    var authenticatedPlaybackAccountID: Int? {
+        guard isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
+        return PlaybackSession.canonicalAccountID(profile?.userId)
     }
     var vipType: Int { profile?.vipType ?? 0 }
     var displayUserID: String {
@@ -137,6 +150,7 @@ final class AccountStore: ObservableObject {
         }
         guard let cached = platformProfile(), generation == bootstrapGeneration else { return }
         applyProfile(cached, binding: currentAuthenticationFingerprint)
+        if provider == .qq { QQMusicAuth.shared.showCollectionLimitationNoticeIfNeeded() }
         try? MusicAccountManager.shared.rememberCurrent()
         if provider == .qq || provider == .qishui {
             // 先用缓存资料显示，再向平台拉取真实昵称和头像
@@ -290,6 +304,13 @@ final class AccountStore: ObservableObject {
         guard provider.supportsFavoriteChanges else { return }
         guard isLoggedIn else {
             ToastCenter.shared.show(String(localized: "登录后即可收藏歌曲"))
+            return
+        }
+        // A cookie-imported QQ login can never complete a collection write;
+        // say so once instead of running the full failure chain (and rolling
+        // the optimistic heart back) on every tap.
+        if provider == .qq, !QQMusicAuth.shared.supportsCollectionWrites {
+            QQMusicAuth.shared.showCollectionLimitationNoticeIfNeeded()
             return
         }
         let serialize = provider == .qishui || provider == .qq || provider == .bodian

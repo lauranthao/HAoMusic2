@@ -5,8 +5,8 @@ struct PlaybackHandoffList: View {
     @ObservedObject private var account = AccountStore.shared
 
     private var availableSessions: [SyncRecord<PlaybackCheckpoint>] {
-        guard let accountID = account.authenticatedAccountID else { return [] }
-        return sync.sessions.filter { $0.payload?.accountID == accountID }
+        guard let accountID = account.authenticatedPlaybackAccountID else { return [] }
+        return sync.sessions.filter { PlaybackSession.canonicalAccountID($0.payload?.accountID) == accountID }
     }
 
     var body: some View {

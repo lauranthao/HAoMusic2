@@ -498,6 +498,7 @@
 		3DF13346B9E1F388CF0ABE27 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HAoAudioDSP.h; sourceTree = "<group>"; };
 		CAC1FF47338DE12AEE56C1E3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.module-map; path = module.modulemap; sourceTree = "<group>"; };
 		ED4E2EB04849D716CE453775 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A7F3E9B41C286D5F90A4C2E7 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HAoMusic.entitlements; sourceTree = "<group>"; };
 		EB67B80889BBAC5EDCD24D01 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1492963717952B241BA59E23 = {isa = PBXBuildFile; fileRef = EB67B80889BBAC5EDCD24D01; };
 		7677BA8041BF8CCF0671B818 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -1032,6 +1033,7 @@
 			isa = PBXGroup;
 			children = (
 				ED4E2EB04849D716CE453775,
+				A7F3E9B41C286D5F90A4C2E7,
 				EB67B80889BBAC5EDCD24D01,
 				594A6F42D9F6C8FC73D2F87B,
 				31A6AD0B4AFF27530759AFF3,
@@ -1605,6 +1607,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Sources/HAoMusic/Resources/HAoMusic.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = "Sources/HAoMusic/Resources/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -1628,6 +1631,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Sources/HAoMusic/Resources/HAoMusic.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = "Sources/HAoMusic/Resources/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

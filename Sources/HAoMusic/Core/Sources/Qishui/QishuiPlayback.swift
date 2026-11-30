@@ -20,15 +20,20 @@ final class QishuiNoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+/// 汽水第三方签名服务 —— 地址与 token 的唯一事实来源（single source of truth）。
+///
+/// 父 agent 已定：保留该服务。汽水搜索 / 播放 / 收藏全靠它签名，删了等于删平台。
+/// 地址与 token 只写在这里（值与原来完全相同）；要换服务、换地址或换 token，只改这里，
+/// 不要在别处再写一份。超时（10 秒）与重试行为、调用方一律不动。
+/// 已知风险（审计 02-F-01，不改行为）：请求走明文 http，token 随公开仓库发布。
+private enum QishuiSigner {
+    static let url = URL(string: "http://103.236.75.83:8899/sign")!
+    static let token = "b356ad402bc31ee9e5a99cfdbf41eaa39961a562251c3359"
+}
+
 extension QishuiMusicAPI {
     private static let browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     private static let trackPath = "/luna/pc/track_v2"
-
-    // 第三方签名服务，需父 agent 定夺是否保留：
-    // SodaM 公开默认签名器的地址与 Bearer token（见 SodaM 公开配置）。
-    // 留空或换成自己的签名服务前，signedPCRequest 一律报 signerFailed。
-    private static let signerURL = URL(string: "http://103.236.75.83:8899/sign")!
-    private static let signerToken = "b356ad402bc31ee9e5a99cfdbf41eaa39961a562251c3359"
 
     struct PlaybackResource: Sendable {
         let url: String
@@ -301,10 +306,10 @@ extension QishuiMusicAPI {
             headers["Content-Type"] = "application/json; charset=utf-8"
             headers["X-SS-STUB"] = Self.md5HexDigest(bytes)
         }
-        var sign = URLRequest(url: Self.signerURL, timeoutInterval: 10)
+        var sign = URLRequest(url: QishuiSigner.url, timeoutInterval: 10)
         sign.httpMethod = "POST"
         sign.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        sign.setValue("Bearer " + Self.signerToken, forHTTPHeaderField: "Authorization")
+        sign.setValue("Bearer " + QishuiSigner.token, forHTTPHeaderField: "Authorization")
         sign.httpBody = try JSONSerialization.data(withJSONObject: [
             "url": components.url!.absoluteString, "method": method,
             "body": bytes.map { String(decoding: $0, as: UTF8.self) } ?? "",

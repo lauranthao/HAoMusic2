@@ -16,8 +16,23 @@ struct PlaybackSession: Codable, Equatable {
     let isFM: Bool
     let progress: TimeInterval
 
+    /// The stable account identity used by playback sync. `PlatformMusicAPI.identifier`
+    /// always returns a negative hash for non-NetEase accounts, while NetEase
+    /// userIds are positive; folding both to a positive value keeps one
+    /// comparable identity per (provider, userID) without touching the
+    /// catalog ids that `identifier` also produces.
+    static func canonicalAccountID(_ raw: Int?) -> Int? {
+        guard let raw, raw != 0 else { return nil }
+        if raw == Int.min { return Int.max }
+        return raw < 0 ? -raw : raw
+    }
+
     func validate() throws {
-        guard RepeatMode(rawValue: repeatMode) != nil else { throw SyncError.invalidRecord }
+        // Same accountID standard as PlaybackCheckpoint.validate: nil (guest)
+        // or any non-zero id. A negative id is a legacy non-NetEase hash, not
+        // a corrupt record.
+        guard RepeatMode(rawValue: repeatMode) != nil,
+              accountID.map({ $0 != 0 }) ?? true else { throw SyncError.invalidRecord }
         try PlaybackQueueSnapshot(self).validate()
         try Self.validatePosition(currentIndex, progress: progress, count: orderedQueue.count)
     }
@@ -29,7 +44,9 @@ struct PlaybackSession: Codable, Equatable {
 
     func validateAccess(accountID: Int?) throws {
         try validate()
-        guard let accountID, accountID > 0, self.accountID == accountID else { throw SyncError.accountMismatch }
+        guard let mine = Self.canonicalAccountID(self.accountID),
+              let other = Self.canonicalAccountID(accountID),
+              mine == other else { throw SyncError.accountMismatch }
     }
 }
 

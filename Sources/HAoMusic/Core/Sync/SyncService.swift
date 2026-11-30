@@ -66,7 +66,7 @@ final class SyncService: ObservableObject {
             try await SyncDeviceIdentity.load()
         },
         playbackContext: @escaping @MainActor () -> (session: PlaybackSession?, accountID: Int?) = {
-            (PlayerService.shared.playbackSession, AccountStore.shared.authenticatedAccountID)
+            (PlayerService.shared.playbackSession, AccountStore.shared.authenticatedPlaybackAccountID)
         },
         periodicRefreshSleep: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(20))
@@ -290,8 +290,8 @@ final class SyncService: ObservableObject {
     func resume(_ record: SyncRecord<PlaybackCheckpoint>) async throws {
         guard enabled, connected else { throw SyncError.unavailable }
         guard let checkpoint = record.payload else { throw SyncError.invalidRecord }
-        guard let accountID = AccountStore.shared.authenticatedAccountID,
-            checkpoint.accountID == accountID
+        guard let accountID = AccountStore.shared.authenticatedPlaybackAccountID,
+            PlaybackSession.canonicalAccountID(checkpoint.accountID) == accountID
         else { throw SyncError.accountMismatch }
         guard resumingDeviceID != record.id else { return }
         let connection = connectionID
@@ -308,8 +308,8 @@ final class SyncService: ObservableObject {
         }
         try Task.checkCancellation()
         guard enabled, connected, connection == connectionID, resumeRequestID == request,
-            AccountStore.shared.authenticatedAccountID == accountID,
-            sessions.contains(where: { $0.id == record.id && $0.payload?.accountID == accountID })
+            AccountStore.shared.authenticatedPlaybackAccountID == accountID,
+            sessions.contains(where: { $0.id == record.id && PlaybackSession.canonicalAccountID($0.payload?.accountID) == accountID })
         else { throw CancellationError() }
         try PlayerService.shared.resume(session)
     }
@@ -476,7 +476,8 @@ final class SyncService: ObservableObject {
         if shouldPublishPlayback {
             let currentPlayback = playbackContext()
             if let session = currentPlayback.session,
-                let accountID = currentPlayback.accountID, accountID > 0, session.accountID == accountID
+                let accountID = currentPlayback.accountID, accountID > 0,
+                PlaybackSession.canonicalAccountID(session.accountID) == accountID
             {
                 if !hasPublishedPlayback || session.progress != lastPublishedPlayback?.progress || session != lastPublishedPlayback {
                     let record = try clock.makeRecord(session)

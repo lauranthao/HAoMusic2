@@ -17,6 +17,16 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
                      completionHandler: @escaping () -> Void) {
         OfflineDownloadEvents.handleBackgroundSession(identifier: identifier, completion: completionHandler)
     }
+
+    /// Clean termination hook (mirrors the macOS AppDelegate): checkpoint
+    /// first so the newest state is scheduled, then flush the 150ms
+    /// coalescing window to disk before the process exits. Flush is
+    /// synchronous and belongs only on this termination path, never in the
+    /// persist hot path.
+    func applicationWillTerminate(_ application: UIApplication) {
+        PlayerService.shared.checkpointPlayback()
+        PlaybackStateStorage.flush()
+    }
 }
 
 // MARK: - CarPlay

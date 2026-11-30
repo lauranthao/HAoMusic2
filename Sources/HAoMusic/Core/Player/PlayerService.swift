@@ -495,6 +495,7 @@ final class PlayerService: ObservableObject {
         if let context { recordRecent(context) }
         isFMMode = false
         qishuiFeedState = nil
+        fmUpcoming = []
         queue = tracks
         self.source = source
         playNextList.removeAll()
@@ -834,6 +835,7 @@ final class PlayerService: ObservableObject {
         guard !isFMMode || !isPlaying else { return }
         if MusicProviderContext.shared.current == .qq { PlatformMusicAPI.shared.resetQQFM() }
         qishuiFeedState = nil
+        fmUpcoming = []
         recordRecent(.fm)
         isFMMode = true
         queueOrder = .listed
@@ -854,18 +856,26 @@ final class PlayerService: ObservableObject {
         guard MusicProviderContext.shared.current == .qishui else { return }
         pause()
         let state = QishuiMusicAPI.shared.feedState(.scene(scene))
+        // The feed fetch outlives a platform switch: re-check the ticket
+        // after every await, or a scene fetched under Qishui starts
+        // playing after the listener already left for another platform.
+        let ticket = MusicProviderContext.shared.ticket
         Task { [weak self] in
             guard let self else { return }
             do {
                 let page = try await QishuiMusicAPI.shared.feedPage(state)
+                try MusicProviderContext.shared.check(ticket)
                 guard !page.songs.isEmpty else {
                     ToastCenter.shared.show(String(localized: "此场景暂无推荐歌曲"))
                     return
                 }
                 let tracks = try PlatformMusicAPI.shared.tracks(page.songs)
+                try MusicProviderContext.shared.check(ticket)
                 self.play(tracks: tracks, source: .none)
                 self.qishuiFeedState = page.state
                 self.isFMMode = true
+            } catch is CancellationError {
+                return
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
             }
@@ -1105,7 +1115,7 @@ final class PlayerService: ObservableObject {
 
         finishPlaybackReporting(completed: false)
         currentTrack = track
-        playbackAccountID = AccountStore.shared.profile?.userId
+        playbackAccountID = PlaybackSession.canonicalAccountID(AccountStore.shared.profile?.userId)
         progress = resumeAt
         duration = track.duration
         servedQuality = nil
@@ -1399,10 +1409,15 @@ final class PlayerService: ObservableObject {
                 deckFiles[activeDeck] = local
                 currentLocalURL = local
                 persistCurrentLyricsSidecar()
-                engine.play(deck: activeDeck, from: 0)
-                isPlaying = true
-                AudioSpectrum.shared.markTapped()
-                beginPlaybackReporting(for: track)
+                if isPlaying {
+                    engine.play(deck: activeDeck, from: 0)
+                    isPlaying = true
+                    AudioSpectrum.shared.markTapped()
+                    beginPlaybackReporting(for: track)
+                } else {
+                    // Paused while resolving: load only, like playLocalFile.
+                    enginePaused = false
+                }
                 duration = fileDuration
                 NowPlayingManager.shared.updateMetadata(for: track, duration: fileDuration)
                 ensureCurrentAnalysis(key: key, fileURL: local)
@@ -1426,10 +1441,15 @@ final class PlayerService: ObservableObject {
         isBuffering = true
         engine.startStreaming(from: resolved.url, formatHint: key.fileExtension,
                               writingTo: partURL, on: activeDeck)
-        engine.play(deck: activeDeck, from: 0)
-        isPlaying = true
-        AudioSpectrum.shared.markTapped()
-        beginPlaybackReporting(for: track)
+        if isPlaying {
+            engine.play(deck: activeDeck, from: 0)
+            isPlaying = true
+            AudioSpectrum.shared.markTapped()
+            beginPlaybackReporting(for: track)
+        } else {
+            // Paused while resolving: buffer only, like playLocalFile.
+            enginePaused = false
+        }
 
         if let time = resolved.durationMS, time > 0 {
             duration = TimeInterval(time) / 1000
@@ -4094,10 +4114,17 @@ final class PlayerService: ObservableObject {
     func play(context: PlayContext) {
         // Personal FM is a stream, not a fixed list — restart it in place.
         guard context.kind != .fm else { return startFM() }
+        // The resolve below awaits network calls: if the platform changed
+        // while it ran, its tracks belong to the old platform and must
+        // not start playing under the new one (01-F04).
+        let ticket = MusicProviderContext.shared.ticket
         Task {
             do {
                 guard let resolved = try await resolve(context) else { return }
+                try MusicProviderContext.shared.check(ticket)
                 play(tracks: resolved.tracks, source: resolved.source, context: context)
+            } catch is CancellationError {
+                return
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
             }
@@ -4105,7 +4132,14 @@ final class PlayerService: ObservableObject {
     }
 
     func resolve(_ context: PlayContext) async throws -> (tracks: [Track], source: PlaySource)? {
-        try await OfflineContextResolver.resolve(context, offline: usesOfflineQueue) { try await resolveOnline(context) }
+        // The online resolve awaits network calls; a platform switch in
+        // the meantime invalidates its result, the same way the offline
+        // path validates its scope. Callers treat CancellationError as a
+        // silent drop (01-F04).
+        let ticket = MusicProviderContext.shared.ticket
+        let resolved = try await OfflineContextResolver.resolve(context, offline: usesOfflineQueue) { try await resolveOnline(context) }
+        try MusicProviderContext.shared.check(ticket)
+        return resolved
     }
 
     private func resolveOnline(_ context: PlayContext) async throws -> (tracks: [Track], source: PlaySource)? {
@@ -4161,7 +4195,7 @@ final class PlayerService: ObservableObject {
     }
 
     func resume(_ session: PlaybackSession) throws {
-        let accountID = AccountStore.shared.authenticatedAccountID
+        let accountID = AccountStore.shared.authenticatedPlaybackAccountID
         try session.validateAccess(accountID: accountID)
         finishPlaybackReporting(completed: false)
         pause()
@@ -4184,7 +4218,7 @@ final class PlayerService: ObservableObject {
         syncQueueOrderSelector()
         currentIndex = session.currentIndex
         currentTrack = session.currentTrack
-        playbackAccountID = session.accountID
+        playbackAccountID = PlaybackSession.canonicalAccountID(session.accountID)
         playNextList = session.playNext
         source = session.source
         if let mode = RepeatMode(rawValue: session.repeatMode) { repeatMode = mode }
@@ -4220,6 +4254,11 @@ final class PlayerService: ObservableObject {
         isPlaying = false; isBuffering = false; isFMMode = false
         showNowPlaying = false
         lyrics = nil
+        // The old account's failure streak and per-track failure notes
+        // must not survive the switch (01-F06).
+        consecutiveFailures = 0
+        clearFailureState()
+        lastResolveFailure = nil
         persistState()
         NowPlayingManager.shared.clear()
     }
@@ -4241,6 +4280,22 @@ final class PlayerService: ObservableObject {
         if let session = state.session {
             do {
                 try session.validate()
+                // 03-F02: the same account check resume(_:) runs, but only
+                // when the current account is knowable yet. PlayerService
+                // is created before AccountStore.bootstrap() applies
+                // non-NetEase profiles (HAoMusicMacApp holds the player
+                // first, then MainWindow's .task bootstraps), so a nil id
+                // here means "not loaded yet", not "guest": discarding on
+                // it would drop every non-NetEase user's queue on every
+                // cold start. A definite mismatch is still discarded, and
+                // a guest identity holding an account-stamped session is
+                // too.
+                if let current = AccountStore.shared.authenticatedPlaybackAccountID {
+                    try session.validateAccess(accountID: current)
+                } else if !AccountStore.shared.hasAuthCookie,
+                          PlaybackSession.canonicalAccountID(session.accountID) != nil {
+                    throw SyncError.accountMismatch
+                }
                 applyPlaybackSession(session)
                 NowPlayingManager.shared.updateMetadata(for: session.currentTrack, duration: duration)
                 // Nothing plays until the user resumes, so load the lyrics
@@ -4253,6 +4308,12 @@ final class PlayerService: ObservableObject {
             return
         }
         guard let legacy = state.legacy, !legacy.queue.isEmpty else { return }
+        // Legacy records carry no account id: restore them only while no
+        // account is signed in, so a logged-in account never inherits a
+        // pre-account queue (03-F02). A nil id at this point can also mean
+        // the profile is still loading (see above); a guest-era queue is
+        // the only queue there is then, so restoring it is the safe side.
+        guard AccountStore.shared.authenticatedPlaybackAccountID == nil else { return }
         queue = legacy.queue
         queueOrder = PlayerService.restoredQueueOrder(legacy)
         syncQueueOrderSelector()

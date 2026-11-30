@@ -17,6 +17,7 @@ struct LocalMusicView: View {
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
     @State private var confirmClearAll = false
+    @State private var importTask: Task<Void, Never>?
 
     private var query: String? { TrackSearch.query(searchText) }
     private var isSearching: Bool { query != nil }
@@ -87,6 +88,7 @@ struct LocalMusicView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .filePickerHost(filePicker)
+        .onAppear { store.refresh() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
@@ -126,6 +128,22 @@ struct LocalMusicView: View {
                 .lineLimit(1)
             HStack(spacing: Theme.Spacing.small) {
                 importButton
+                if store.importProgress != nil {
+                    Button(action: { importTask?.cancel() }) {
+                        HStack(spacing: Theme.Spacing.small) {
+                            Image(systemName: "xmark")
+                            Text("取消")
+                        }
+                        .font(Theme.Typography.caption.weight(.medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, Theme.Spacing.control)
+                        .padding(.vertical, 6)
+                        .background(.primary.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityIdentifier("cancel-local-music-import")
+                }
                 NavigationLink(destination: LocalMusicRecentView()) {
                     HStack(spacing: Theme.Spacing.small) {
                         Image(systemName: "clock")
@@ -259,7 +277,7 @@ struct LocalMusicView: View {
     private var albumsTab: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             ForEach(store.albums, id: \.name) { group in
-                NavigationLink(destination: LocalMusicGroupView(title: group.name, tracks: group.tracks)) {
+                NavigationLink(destination: LocalMusicGroupView(kind: .album, initialTitle: group.name, trackIDs: group.tracks.map(\.id))) {
                     groupCard(name: group.name, count: group.tracks.count, icon: "square.stack")
                 }
                 .buttonStyle(.plain)
@@ -271,7 +289,7 @@ struct LocalMusicView: View {
     private var artistsTab: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             ForEach(store.artists, id: \.name) { group in
-                NavigationLink(destination: LocalMusicGroupView(title: group.name, tracks: group.tracks)) {
+                NavigationLink(destination: LocalMusicGroupView(kind: .artist, initialTitle: group.name, trackIDs: group.tracks.map(\.id))) {
                     groupCard(name: group.name, count: group.tracks.count, icon: "music.microphone")
                 }
                 .buttonStyle(.plain)
@@ -398,9 +416,13 @@ struct LocalMusicView: View {
             switch result {
             case .success(let urls):
                 guard !urls.isEmpty else { return }
-                Task {
+                // Kept so the header's 取消 button can stop the batch: the
+                // store checks Task.isCancelled between files and inside the
+                // copy loop, and reports the partial result.
+                importTask = Task {
                     let report = await store.importFiles(urls)
                     reportImport(report)
+                    importTask = nil
                 }
             case .failure(let error):
                 ToastCenter.shared.show(error.localizedDescription)
@@ -459,6 +481,7 @@ private struct LocalTrackRow: View {
     var onRemove: ((Track) -> Void)? = nil
 
     private let player = PlayerService.shared
+    private let store = LocalMusicStore.shared
 
     private var isCurrent: Bool { player.currentTrack?.id == track.id }
 
@@ -520,6 +543,11 @@ private struct LocalTrackRow: View {
             }
             Button("下一首播放") {
                 player.addToPlayNext(track)
+            }
+            if track.durationMS == 0 {
+                Button("重新读取信息") {
+                    Task { await store.retryMetadata(for: track.id) }
+                }
             }
             Button("移除", role: .destructive) {
                 onRemove?(track)
@@ -603,14 +631,54 @@ private struct LocalMusicRecentView: View {
 }
 
 /// One album / artist group as its own list page: header, play-all, rows.
+///
+/// The page keeps only the group's identity (kind + the track ids it had
+/// when opened), never a `[Track]` snapshot: rows and title are derived
+/// live from the store on every render, so metadata filled in after the
+/// page opened (title/artist/album/duration) shows up here. The title
+/// follows the album/artist the member tracks currently share (most common
+/// value wins) and falls back to the title the page opened with when the
+/// group is empty, so the title can never be orphaned from its rows.
+/// (Anchored on member ids rather than the opening group name on purpose:
+/// deriving strictly by name would empty the page the moment metadata
+/// renames the group — "未知专辑" becoming the real album name is the most
+/// common case, and it happens while the user is looking at the page.)
 private struct LocalMusicGroupView: View {
-    let title: String
-    let tracks: [Track]
+    enum Kind { case album, artist }
+
+    let kind: Kind
+    let initialTitle: String
+    let trackIDs: [Int]
 
     @ObservedObject private var store = LocalMusicStore.shared
     private let player = PlayerService.shared
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
+
+    private var tracks: [Track] {
+        let ids = Set(trackIDs)
+        return store.tracks.filter { ids.contains($0.id) }
+    }
+
+    private var liveTitle: String {
+        let names = trackIDs.compactMap { id in
+            store.entries.first(where: { $0.id == id }).map {
+                kind == .album ? $0.displayAlbum : $0.displayArtist
+            }
+        }
+        guard !names.isEmpty else { return initialTitle }
+        var counts: [String: Int] = [:]
+        var best = initialTitle
+        var bestCount = 0
+        for name in names {
+            counts[name, default: 0] += 1
+            if counts[name, default: 0] > bestCount {
+                bestCount = counts[name, default: 0]
+                best = name
+            }
+        }
+        return best
+    }
 
     var body: some View {
         ScrollView {
@@ -655,7 +723,7 @@ private struct LocalMusicGroupView: View {
             }
         }
         .background(Platform.windowBackgroundColor)
-        .navigationTitle(title)
+        .navigationTitle(liveTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

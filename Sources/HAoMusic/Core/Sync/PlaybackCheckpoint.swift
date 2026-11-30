@@ -92,9 +92,12 @@ struct PlaybackCheckpoint: Codable {
     }
 
     func validate() throws {
+        // Same accountID standard as PlaybackSession.validate: nil (guest) or
+        // any non-zero id. Non-NetEase ids are negative identifier() hashes;
+        // requiring > 0 here made every non-NetEase checkpoint invalid.
         guard progress.isFinite, progress >= 0, currentIndex >= -1,
               RepeatMode(rawValue: repeatMode) != nil,
-              accountID.map({ $0 > 0 }) ?? true else { throw SyncError.invalidRecord }
+              accountID.map({ $0 != 0 }) ?? true else { throw SyncError.invalidRecord }
     }
 
     /// The queue was validated at its serialization boundary. Only the cursor

@@ -76,14 +76,36 @@ public struct IOSMainWindow: View {
                 }
             }
             .onChange(of: scenePhase) { phase in
+                if phase == .background {
+                    // PlaybackStateStorage.save() only schedules a write
+                    // 150ms out, so a kill inside that window loses the
+                    // newest state. Checkpoint first — PlaybackLifecycle
+                    // already does this on every phase change, but modifier
+                    // order does not guarantee it runs before this handler —
+                    // then flush the pending write synchronously. This is a
+                    // background/termination path only, never the persist hot
+                    // path, so the 150ms coalescing window stays intact.
+                    player.checkpointPlayback()
+                    PlaybackStateStorage.flush()
+                    return
+                }
                 guard phase == .active else { return }
                 if let last = lastForegroundRefresh, Date().timeIntervalSince(last) < 300 { return }
                 lastForegroundRefresh = Date()
                 Task {
                     await DownloadManager.shared.refreshLibrary()
+                    // Second LocalMusicStore refresh point (the first is
+                    // LocalMusicView.onAppear): files dropped into
+                    // Documents/LocalMusic while the app was in the
+                    // background appear without a restart. refresh() reuses
+                    // loadIndex's reconcile logic — an in-progress import is
+                    // never dropped and a half-copied file is skipped — so
+                    // the call site just calls it, no second reconcile here.
+                    LocalMusicStore.shared.refresh()
                     if DownloadManager.shared.network.connected { await account.refreshLibrary() }
                 }
             }
+            .onOpenURL { url in handleOpenURL(url) }
             .task(id: settings.showMainWindowAmbientBackground) {
                 artworkStore.setArtworkNeeded(settings.showMainWindowAmbientBackground)
             }
@@ -352,6 +374,43 @@ public struct IOSMainWindow: View {
         var destinations = path.wrappedValue
         destinations.appendIfNotCurrent(destination)
         path.wrappedValue = destinations
+    }
+
+    /// Open-In (Files / Mail / WeChat "Open in HAo Music"): the incoming
+    /// URL is security-scoped and its access only lasts for this launch,
+    /// so it must be copied into the sandboxed LocalMusic library — never
+    /// played straight from the scoped URL. `importFiles` does the scoped
+    /// access and the copy itself; the outer start/stop here keeps the
+    /// permission alive for the whole batch. This is the app's only
+    /// `.onOpenURL` (Info.plist already declares the audio document types).
+    private func handleOpenURL(_ url: URL) {
+        selectedTab = .library
+        openDestination(.localMusic)
+        Task {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let report = await LocalMusicStore.shared.importFiles([url])
+            reportOpenURLImport(report)
+        }
+    }
+
+    /// Same wording as LocalMusicView.reportImport, kept in sync by hand:
+    /// that function is private to the local-music page.
+    private func reportOpenURLImport(_ report: ImportResult) {
+        var parts: [String] = []
+        if report.imported > 0 {
+            parts.append("已导入 \(report.imported) 首")
+        }
+        if report.duplicates > 0 {
+            parts.append("\(report.duplicates) 首已存在")
+        }
+        if !report.unsupported.isEmpty {
+            parts.append("不支持：\(report.unsupported.joined(separator: "、"))")
+        }
+        if !report.unreadable.isEmpty {
+            parts.append("无法读取：\(report.unreadable.joined(separator: "、"))")
+        }
+        ToastCenter.shared.show(parts.isEmpty ? String(localized: "没有导入任何歌曲") : parts.joined(separator: "；"))
     }
 
     @ViewBuilder

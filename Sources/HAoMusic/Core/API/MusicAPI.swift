@@ -757,7 +757,6 @@ enum MusicAPI {
     static func songURL(ids: [Int], level: String, using client: MusicClient = .shared) async throws -> [SongURLData] {
         let idString = "[" + ids.map(String.init).joined(separator: ",") + "]"
         var payload: [String: Any] = ["ids": idString, "level": level, "encodeType": "flac"]
-        if level == "sky" { payload["immerseType"] = "c51" }
         // Parity note (NeteaseAPI.songURL): the desktop profile intermittently
         // returns -460 ("检测到您的网络环境存在风险") for playable tiers.
         // Try the iOS profile first, then the same tier on the desktop profile

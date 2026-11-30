@@ -1,5 +1,4 @@
 // QQ music API. Licence attribution: see ThirdPartyNotices.
-import CoreFoundation
 import Foundation
 
 /// QQ 音乐搜索类型（musicu search_type：0 单曲 / 1 歌手 / 2 专辑 / 3 歌单 / 4 MV / 7 歌词 / 8 用户）
@@ -2597,11 +2596,22 @@ final class QQMusicAPI {
     private func fanStatus(_ kind: String, _ method: String, id: String, fields: [String: Any],
                            credential: QQMusicCollectionCredential) async throws -> Bool {
         let data = try await collectionOperation("music.musicasset.\(kind)FavRead", method, fields, credential: credential)
-        guard let fan = (data["m_fan"] as? [String: Any])?[id] as? NSNumber,
-              CFGetTypeID(fan) == CFBooleanGetTypeID() else {
+        // QQ omits the key for never-liked items and may answer with a JSON
+        // number (0/1) instead of a boolean. Only a missing m_fan object means
+        // the response cannot be interpreted at all.
+        guard let fanObject = data["m_fan"] as? [String: Any] else {
             throw ProviderRequestError.decoding("QQ Music \(method) status")
         }
-        return fan.boolValue
+        guard let raw = fanObject[id] else { return false }
+        if let number = raw as? NSNumber { return number.boolValue }
+        if let text = raw as? String {
+            switch text.lowercased() {
+            case "1", "true", "yes": return true
+            case "0", "false", "no": return false
+            default: break
+            }
+        }
+        throw ProviderRequestError.decoding("QQ Music \(method) status")
     }
 
     private func checkCollectionResult(_ data: [String: Any], key: String = "result", failed: [String] = []) throws {
@@ -2613,7 +2623,7 @@ final class QQMusicAPI {
         }
     }
 
-    private func mutateCollection(_ target: Bool, state: () async throws -> Bool, write: () async throws -> Void) async throws {
+    private func mutateCollection(_ target: Bool, state: @escaping () async throws -> Bool, write: () async throws -> Void) async throws {
         if try await state() == target { return }
         do {
             try await write()
@@ -2629,7 +2639,32 @@ final class QQMusicAPI {
             default: throw error
             }
         }
-        try await confirmCollection(target, state: state)
+        // The write was acknowledged (retCode == 0, checked inside `write`), so the
+        // mutation is done: keep the optimistic state and reconcile in the
+        // background instead of blocking the tap on a slow server-side read.
+        // A genuinely failed write (retCode != 0) throws inside `write` above and
+        // still reaches the caller's rollback.
+        reconcileCollectionInBackground(target: target, state: state)
+    }
+
+    /// Reconciles an acknowledged collection write without blocking the caller:
+    /// polls the server state over a longer window, and only if it still
+    /// disagrees asks AccountStore to reload the library (favorites/playlists),
+    /// which corrects the optimistic state. A read failure here never fails the
+    /// tap; the next library refresh corrects it instead.
+    private func reconcileCollectionInBackground(target: Bool, state: @escaping () async throws -> Bool) {
+        Task {
+            for delay in [1000, 2000, 3000] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled else { return }
+                do {
+                    if try await state() == target { return }
+                } catch is CancellationError { return }
+                catch { return }
+            }
+            guard await AccountStore.shared.provider == .qq else { return }
+            await AccountStore.shared.refreshLibrary()
+        }
     }
 
     private func confirmCollection(_ target: Bool, state: () async throws -> Bool) async throws {

@@ -17,6 +17,10 @@ final class QQMusicAuth: ObservableObject {
     private var qrGeneration = UUID()
     private var handshakeCookies: [HTTPCookie] = []
     @MainActor private var refreshTask: Task<Bool, Never>?
+    /// The account id for which the cookie-import collection limitation was
+    /// already shown once. Reset on logout and whenever a login that supports
+    /// collection writes is established, so a new limited session shows it again.
+    private var collectionLimitationNoticeShownFor: String?
 
     private let defaults = ProviderCredentialDefaults.shared
     private let cookieKey = "beans.qqmusic.cookie.v1"
@@ -158,6 +162,7 @@ final class QQMusicAuth: ObservableObject {
 
     func logout() {
         renewalRetryAt = nil
+        collectionLimitationNoticeShownFor = nil
         qrGeneration = UUID()
         handshakeCookies = []
         cookies = [:]
@@ -187,6 +192,16 @@ final class QQMusicAuth: ObservableObject {
         if persistsSession {
             updatePublishedState {
                 NotificationCenter.default.post(name: .qqLoginDidUpdate, object: nil)
+            }
+        }
+        // Only the shared login counts: throwaway validators (MusicAccountManager
+        // checkValidity / saveAndActivate) import the same cookies without
+        // signing the user in.
+        if self === QQMusicAuth.shared {
+            if supportsCollectionWrites {
+                collectionLimitationNoticeShownFor = nil
+            } else {
+                _ = showCollectionLimitationNoticeIfNeeded()
             }
         }
     }
@@ -345,6 +360,7 @@ final class QQMusicAuth: ObservableObject {
                 self.nickname = resolvedNickname
                 self.isLoggedIn = true
             }
+            if supportsCollectionWrites { collectionLimitationNoticeShownFor = nil }
             if persistsSession { defaults.set(cookies, forKey: cookieKey) }
             if persistsSession { defaults.set(resolvedNickname, forKey: nickKey) }
 
@@ -542,6 +558,28 @@ final class QQMusicAuth: ObservableObject {
     var canRenewCredential: Bool {
         collectionCredential != nil
             && !((cookies["refresh_token"] ?? "").isEmpty && (cookies["refresh_key"] ?? "").isEmpty)
+    }
+
+    /// Whether this login can perform collection writes (likes, playlist edits).
+    /// A web-imported cookie has no collection credential or no renewal material,
+    /// so it can show as logged in yet never complete a write.
+    var supportsCollectionWrites: Bool {
+        collectionCredential != nil && canRenewCredential
+    }
+
+    static let collectionWriteUnsupportedMessage = "该登录方式不支持收藏/歌单写操作，请用 QQ 音乐 App 扫码登录"
+
+    /// Shows the cookie-import limitation once per login session. Returns true
+    /// when the notice was shown. Later taps in the same session stay silent
+    /// instead of repeating the toast.
+    @discardableResult
+    func showCollectionLimitationNoticeIfNeeded() -> Bool {
+        guard isLoggedIn, !supportsCollectionWrites else { return false }
+        let accountID = uin
+        guard collectionLimitationNoticeShownFor != accountID else { return false }
+        collectionLimitationNoticeShownFor = accountID
+        Task { @MainActor in ToastCenter.shared.show(Self.collectionWriteUnsupportedMessage) }
+        return true
     }
 
     /// Seconds until the next renewal check is worthwhile, or nil when this login cannot renew.
