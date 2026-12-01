@@ -2256,41 +2256,22 @@ struct LyricMainText: View {
         verbatim && !(line.words?.isEmpty ?? true)
     }
 
-    /// Furigana (ruby) lines stay on the native host: SwiftUI Text has
-    /// no ruby layout, and the native path already draws it.
-    private var usesFurigana: Bool {
-        SettingsManager.shared.lyricsAnnotation == .furigana && line.furigana != nil
-    }
-
     var body: some View {
         if isActive, verbatim, let words = line.words, !words.isEmpty {
-            // Round 3: on iOS 18+ / macOS 15+ the sung line is lit by a
-            // SwiftUI TextRenderer (per-character, 60 fps) instead of the
-            // native host; below that, and for furigana lines (SwiftUI
-            // Text has no ruby layout), the native host stays.
-            // The wipe runs on a display link inside the host on both
-            // platforms: a per-frame SwiftUI value here re-measured the
-            // page's whole layout while a verbatim line was up
-            // (see KaraokeLyricLine).
-            if #available(iOS 18, macOS 15, *), !usesFurigana {
-                KaraokeSwiftUILine(
-                    line: line,
-                    words: words,
-                    size: size,
-                    weight: weight,
-                    alignment: alignment,
-                    playing: player.isPlaying && windowVisibility.isVisible
-                )
-            } else {
-                KaraokeLyricLine(
-                    line: line,
-                    words: words,
-                    size: size,
-                    weight: weight,
-                    alignment: alignment,
-                    playing: player.isPlaying && windowVisibility.isVisible
-                )
-            }
+            // The sung line wipes on the native host (display link,
+            // per-word): the SwiftUI TextRenderer karaoke was cut —
+            // its API surface (TextProxy, customAttribute,
+            // flattenedRuns) kept failing the build against the real
+            // SDK, three rounds running. The wipe still runs; it just
+            // lights word by word instead of character by character.
+            KaraokeLyricLine(
+                line: line,
+                words: words,
+                size: size,
+                weight: weight,
+                alignment: alignment,
+                playing: player.isPlaying && windowVisibility.isVisible
+            )
         } else {
             LyricText(
                 line: line, size: size, weight: weight,
