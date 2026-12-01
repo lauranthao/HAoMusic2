@@ -24,12 +24,6 @@ struct QishuiHomeView: View {
     /// SF Symbol size for the tile icon; no Theme icon-size token exists.
     private static let tileIconSize: CGFloat = 26
 
-    /// No profile, or an empty nickname, means greeting only.
-    private var displayName: String? {
-        guard let nickname = account.profile?.nickname, !nickname.isEmpty else { return nil }
-        return nickname
-    }
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
@@ -38,7 +32,6 @@ struct QishuiHomeView: View {
                 // reason as HomeView — it duplicated the big title).
                 HomeGreetingHeader(
                     greeting: HomeGreeting.text(),
-                    displayName: displayName,
                     avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) },
                     onPersonalTap: {
                         if account.isLoggedIn {

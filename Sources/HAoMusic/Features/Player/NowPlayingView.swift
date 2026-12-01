@@ -29,6 +29,16 @@ struct NowPlayingView: View {
     #if os(iOS)
     @State private var loadedArtwork = CachedImageState()
     @State private var loadedArtworkColors: ArtworkColors = .fallback
+    /// The last cover actually shown. A track change swaps `loadedArtwork`
+    /// to the new URL before its image loads, which used to drop the
+    /// artwork to the grey placeholder + vivid gradient for one flash
+    /// (chen 2026-12-01: tapping next flashes the player). `artworkImage`
+    /// falls back to this until the new cover lands.
+    @State private var lastArtworkImage: PlatformImage?
+    /// The track whose cover is on screen. Only advances when that track's
+    /// image has actually arrived — the cover + backdrop crossfade on this,
+    /// not on `currentTrack`, so nothing moves until the new cover is ready.
+    @State private var displayedArtworkTrackID: Int?
     #endif
     @State private var activeIndex: Int?
     /// The line the list has already scrolled to. A cursor update for the
@@ -353,7 +363,7 @@ struct NowPlayingView: View {
         #if os(macOS)
         artworkStore.artwork
         #else
-        loadedArtwork.image(for: currentArtworkURL)
+        loadedArtwork.image(for: currentArtworkURL) ?? lastArtworkImage
         #endif
     }
 
@@ -368,11 +378,11 @@ struct NowPlayingView: View {
     private var backdrop: some View {
         // No wallpaper here: chen 2026-11-26 — the player never shows the
         // wallpaper, only the pages do.
-        FluidColorField(image: artworkImage, colors: colors, trackID: player.currentTrack?.id)
+        FluidColorField(image: artworkImage, colors: colors, trackID: displayedArtworkTrackID)
             .ignoresSafeArea()
             // Reduce Motion: the palette swap is instant, not a dissolve.
             .animation(reduceMotion ? nil : AppAnimation.spring, value: colors)
-            .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: displayedArtworkTrackID)
     }
 
     /// The player backdrop, round 3: the cover itself, blown up 1.24x and
@@ -456,6 +466,10 @@ struct NowPlayingView: View {
             // clears the palette; a track change keeps the previous
             // palette until the new cover's loads (no flash to fallback).
             loadedArtworkColors = .fallback
+            // No cover coming: drop the held image too, or the old
+            // cover would sit on a track that has none.
+            lastArtworkImage = nil
+            displayedArtworkTrackID = nil
             return
         }
         // Seed from the in-memory cache (the CachedAsyncImage trick): a
@@ -475,6 +489,10 @@ struct NowPlayingView: View {
         guard !Task.isCancelled, currentArtworkURL == url else { return }
         loadedArtwork.finish(image, for: url)
         loadedArtworkColors = ArtworkPalette.extract(from: image, cacheKey: cacheKey)
+        lastArtworkImage = image
+        // The new cover is in: advance the on-screen identity so the
+        // cover + backdrop crossfade to it now (not at tap time).
+        displayedArtworkTrackID = player.currentTrack?.id
     }
     #endif
 
@@ -574,7 +592,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -585,7 +603,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 20),
+                        font: .system(size: 15),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -1216,9 +1234,11 @@ struct NowPlayingView: View {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    // Same crossfade as the classic cover: a new track is
-                    // a new image identity, not a cut.
-                    .id(player.currentTrack?.id)
+                    // The cover crossfades on `displayedArtworkTrackID`,
+                    // which only advances when the new cover has arrived
+                    // (see `applyArtwork`): the old cover holds until
+                    // then instead of flashing the placeholder.
+                    .id(displayedArtworkTrackID)
                     .transition(.opacity)
             } else {
                 Rectangle()
@@ -1242,7 +1262,7 @@ struct NowPlayingView: View {
         // (collapsed) cover never shrinks.
         .scaleEffect(isExpanded && !player.isPlaying ? 0.95 : 1)
         .animation(reduceMotion ? nil : AppAnimation.spring, value: player.isPlaying)
-        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: displayedArtworkTrackID)
         .modifier(PlayingArtworkBounce(isPlaying: player.isPlaying, enabled: isExpanded))
     }
 
@@ -1467,9 +1487,11 @@ struct NowPlayingView: View {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    // A new track is a new image identity: the old cover
-                    // dissolves out and the new one in instead of cutting.
-                    .id(player.currentTrack?.id)
+                    // The cover crossfades on `displayedArtworkTrackID`,
+                    // which only advances when the new cover has arrived
+                    // (see `applyArtwork`): the old cover holds until
+                    // then instead of flashing the placeholder.
+                    .id(displayedArtworkTrackID)
                     .transition(.opacity)
             }
         }
@@ -1477,7 +1499,7 @@ struct NowPlayingView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .shadow(color: Theme.Shadow.card.color, radius: Theme.Shadow.card.radius, x: Theme.Shadow.card.x, y: Theme.Shadow.card.y)
         .animation(AppAnimation.quick, value: artworkImage != nil)
-        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: displayedArtworkTrackID)
         .scaleEffect(player.isPlaying ? 1 : 0.95)
         .animation(reduceMotion ? nil : AppAnimation.spring, value: player.isPlaying)
         .modifier(PlayingArtworkBounce(isPlaying: player.isPlaying, enabled: size >= 120))
@@ -1495,7 +1517,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -1506,7 +1528,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 20),
+                        font: .system(size: 15),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -2699,7 +2721,7 @@ private struct CompactTrackHeader: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -2710,7 +2732,7 @@ private struct CompactTrackHeader: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 20),
+                        font: .system(size: 15),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -3218,7 +3240,7 @@ private struct MinimalTrackInfoRow: View {
         VStack(alignment: alignment, spacing: Theme.Spacing.tight) {
             HStack(spacing: 6) {
                 Text(player.currentTrack?.name ?? "")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if player.currentTrack?.fee == 1 {
@@ -3229,7 +3251,7 @@ private struct MinimalTrackInfoRow: View {
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
-                    font: .system(size: 20),
+                    font: .system(size: 15),
                     color: .white.opacity(0.8),
                     onOpenDestination: onOpenDestination
                 )

@@ -562,23 +562,18 @@ struct ShelfEmptyRow: View {
 /// caller, like SectionHeader.
 struct HomeGreetingHeader: View {
     let greeting: String
-    let displayName: String?
     let avatarURL: URL?
     let onPersonalTap: () -> Void
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.component) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                Text(greeting)
-                    .font(Theme.Typography.pageTitle)
-                    .lineLimit(1)
-                if let displayName, !displayName.isEmpty {
-                    Text(displayName)
-                        .font(Theme.Typography.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+        // Top-aligned like PageTitleHeader: the greeting's top edge is
+        // the row's top edge, so home sits at the same height as every
+        // other page (chen 2026-12-01: the nickname under the greeting is
+        // gone, and the title must line up with the other pages).
+        HStack(alignment: .top, spacing: Theme.Spacing.component) {
+            Text(greeting)
+                .font(Theme.Typography.pageTitle)
+                .lineLimit(1)
             Spacer()
             Button(action: onPersonalTap) {
                 AccountAvatarImage(avatarURL: avatarURL)

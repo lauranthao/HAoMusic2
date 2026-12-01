@@ -319,7 +319,6 @@ struct HomeView: View {
     private var greetingHeader: some View {
         HomeGreetingHeader(
             greeting: HomeGreeting.text(),
-            displayName: displayName,
             avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) },
             onPersonalTap: {
                 if account.isLoggedIn {
@@ -330,12 +329,6 @@ struct HomeView: View {
             }
         )
         .padding(.horizontal, Theme.Layout.contentInset)
-    }
-
-    /// No profile, or an empty nickname, means greeting only.
-    private var displayName: String? {
-        guard let nickname = account.profile?.nickname, !nickname.isEmpty else { return nil }
-        return nickname
     }
 
     /// Featured row: the Hero plus the next featured cards from the
