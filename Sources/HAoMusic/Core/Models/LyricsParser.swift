@@ -64,6 +64,24 @@ enum LyricsParser {
     static func parseLRC(_ lrc: String) -> [(time: TimeInterval, text: String)] {
         var result: [(TimeInterval, String)] = []
         let timeTag = #/\[(\d+):(\d+)(?:[.:](\d+))?\]/#
+        let offsetTag = #/\[offset:\s*([+-]?\d+)\s*\]/#
+
+        // A global `[offset:]` tag (milliseconds) shifts every timestamp
+        // in this body. Per the LRC convention a positive offset shows
+        // the lyrics sooner, so it is subtracted from each tag time; a
+        // negative offset delays them. A missing tag or `offset:0` is a
+        // no-op, and the last tag in file order wins when there are
+        // several. Scanned in its own pass so a tag anywhere in the
+        // body — even on a line that also carries a time tag — applies
+        // to the whole body.
+        var offset: TimeInterval = 0
+        for rawLine in lrc.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if let match = line.firstMatch(of: offsetTag),
+               let ms = Double(match.output.1) {
+                offset = ms / 1000
+            }
+        }
 
         for rawLine in lrc.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -80,7 +98,7 @@ enum LyricsParser {
                 if let msStr = match.output.3, let ms = Double(msStr) {
                     frac = ms / pow(10, Double(msStr.count))
                 }
-                result.append((min * 60 + sec + frac, content))
+                result.append((min * 60 + sec + frac - offset, content))
             }
         }
         return result.sorted { $0.0 < $1.0 }

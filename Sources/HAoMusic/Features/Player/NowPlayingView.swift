@@ -38,6 +38,14 @@ struct NowPlayingView: View {
     @State private var followedIndex: Int?
     @State private var isUserScrolling = false
     @State private var showLyricsOnMobile = false
+    /// Counts full-screen lyrics openings on iOS. The lyrics lists are
+    /// pre-mounted behind the artwork, so their `onAppear` runs at
+    /// player-open, not lyrics-open; bumping this when the page opens is
+    /// the re-centre signal the lists listen for.
+    @State private var lyricsRecenterNonce = 0
+    /// The delayed second re-centre attempt after a lyrics opening;
+    /// cancelled when a newer opening (or a track change) supersedes it.
+    @State private var lyricsRecenterTask: Task<Void, Never>?
     /// While the full-screen lyrics page is up, the playback controls start
     /// hidden so the lyrics run to the bottom edge; tapping blank lyrics
     /// calls them back (the tap-to-toggle interface). Reset on every lyrics
@@ -214,11 +222,17 @@ struct NowPlayingView: View {
                 showLyricsOnMobile = false
             }
         }
-        .onChange(of: showLyricsOnMobile) { _ in
+        .onChange(of: showLyricsOnMobile) { isShown in
             // Entering or leaving lyrics resets the in-lyrics controls
             // toggle, so the controls always start hidden on entry.
             lyricsControlsRevealed = false
             Task { @MainActor in LyricBlurGate.shared.beginTransition() }
+            // The lyrics lists are pre-mounted behind the artwork, so
+            // their onAppear ran at player-open and never re-centres on
+            // the sung line: opening the page is the re-centre signal.
+            if isShown {
+                lyricsRecenterNonce += 1
+            }
         }
         .onChange(of: player.showNowPlaying) { _ in
             Task { @MainActor in LyricBlurGate.shared.beginTransition() }
@@ -311,6 +325,25 @@ struct NowPlayingView: View {
         guard let index else { return }
         DispatchQueue.main.async {
             scrollLyricsTo(proxy, index, reduceMotion: reduceMotion)
+        }
+    }
+
+    /// Re-centre the lyrics list on the sung line when the full-screen
+    /// lyrics page opens. The first attempt runs at once (the list is
+    /// already laid out — it was pre-mounted behind the artwork); the
+    /// second lands ~0.5 s later, after the staged open motion settles,
+    /// in case the first fired before layout settled. Both stand down
+    /// while the user is scrolling by hand, so the 3 s hold in
+    /// `LyricsScrollTracking` keeps working untouched.
+    private func recenterToCursor(proxy: ScrollViewProxy) {
+        guard !isUserScrolling else { return }
+        adoptCursor(proxy: proxy)
+        lyricsRecenterTask?.cancel()
+        lyricsRecenterTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            guard !isUserScrolling else { return }
+            adoptCursor(proxy: proxy)
         }
     }
 
@@ -737,7 +770,7 @@ struct NowPlayingView: View {
                 } else {
                     #if os(iOS)
                     NowPlayingLyricsPager(isShown: true, horizontalInset: 32) {
-                        IOSImmersiveLyricsColumn()
+                        IOSImmersiveLyricsColumn(recenterNonce: lyricsRecenterNonce)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 withAnimation(AppAnimation.spring) {
@@ -1069,7 +1102,7 @@ struct NowPlayingView: View {
                         .transition(.opacity)
                 } else {
                     NowPlayingLyricsPager(isShown: showLyricsOnMobile, horizontalInset: 32) {
-                        IOSImmersiveLyricsColumn()
+                        IOSImmersiveLyricsColumn(recenterNonce: lyricsRecenterNonce)
                     }
                         // Blank lyrics call the hidden controls back (tap
                         // to toggle); row taps still seek. Leaving the
@@ -1305,7 +1338,7 @@ struct NowPlayingView: View {
                     .allowsHitTesting(!showLyricsOnMobile)
 
                 NowPlayingLyricsPager(isShown: showLyricsOnMobile, horizontalInset: 32) {
-                    IOSMinimalLyricsColumn {
+                    IOSMinimalLyricsColumn(recenterNonce: lyricsRecenterNonce) {
                         showLyricsOnMobile = false
                     }
                 }
@@ -1828,10 +1861,20 @@ struct NowPlayingView: View {
                     // song already is instead of waiting for the next line.
                     adoptCursor(proxy: proxy)
                 }
+                #if os(iOS)
+                .onChange(of: lyricsRecenterNonce) { nonce in
+                    // The regular right column (macOS, iPad) shares this
+                    // list and has no lyrics page to open, so this
+                    // trigger is iOS-only.
+                    guard nonce != 0 else { return }
+                    recenterToCursor(proxy: proxy)
+                }
+                #endif
                 .onChange(of: player.currentTrack?.id) { _ in
                     activeIndex = nil
                     followedIndex = nil
                     isUserScrolling = false
+                    lyricsRecenterTask?.cancel()
                 }
             }
         } else if player.lyrics?.isInstrumental == true {
@@ -2328,10 +2371,18 @@ private struct IOSImmersiveLyricsColumn: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Full-screen lyrics openings, counted by the parent. The column is
+    /// pre-mounted behind the artwork, so its `onAppear` runs at
+    /// player-open, not lyrics-open; this is the re-centre signal.
+    let recenterNonce: Int
+
     @State private var activeIndex: Int?
     /// The line the list has already scrolled to; see `NowPlayingView`.
     @State private var followedIndex: Int?
     @State private var isUserScrolling = false
+    /// The delayed second re-centre attempt after a lyrics opening;
+    /// cancelled when a newer opening (or a track change) supersedes it.
+    @State private var recenterTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -2384,9 +2435,14 @@ private struct IOSImmersiveLyricsColumn: View {
                     .onAppear {
                         adoptCursor(proxy: proxy)
                     }
+                    .onChange(of: recenterNonce) { nonce in
+                        guard nonce != 0 else { return }
+                        recenterToCursor(proxy: proxy)
+                    }
                     .onChange(of: player.currentTrack?.id) { _ in
                         activeIndex = nil
                         followedIndex = nil
+                        recenterTask?.cancel()
                     }
                     .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
                         guard let activeIndex else { return }
@@ -2430,6 +2486,24 @@ private struct IOSImmersiveLyricsColumn: View {
         guard let index else { return }
         DispatchQueue.main.async {
             scrollLyricsTo(proxy, index, reduceMotion: reduceMotion)
+        }
+    }
+
+    /// Re-centre on the sung line when the full-screen lyrics page opens.
+    /// The first attempt runs at once (the list is already laid out — it
+    /// was pre-mounted behind the artwork); the second lands ~0.5 s
+    /// later, after the staged open motion settles, in case the first
+    /// fired before layout settled. Both stand down while the user is
+    /// scrolling by hand, so the 3 s hold keeps working untouched.
+    private func recenterToCursor(proxy: ScrollViewProxy) {
+        guard !isUserScrolling else { return }
+        adoptCursor(proxy: proxy)
+        recenterTask?.cancel()
+        recenterTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            guard !isUserScrolling else { return }
+            adoptCursor(proxy: proxy)
         }
     }
 
@@ -2922,16 +2996,26 @@ private struct CompactQueueRow: View {
 
 private struct IOSMinimalLyricsColumn: View {
     @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var clock = PlayerService.shared.clock
+    // The cursor ticks every 0.2 s with a 0.2 s lead; the published clock
+    // only moves ~0.5 s at a time, so deriving the line from the clock
+    // lagged the sung line by up to half a second.
+    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Full-screen lyrics openings, counted by the parent. The column is
+    /// pre-mounted behind the artwork, so its `onAppear` runs at
+    /// player-open, not lyrics-open; this is the re-centre signal.
+    let recenterNonce: Int
     let onClose: () -> Void
 
     @State private var activeIndex: Int?
     /// The line the list has already scrolled to; see `NowPlayingView`.
     @State private var followedIndex: Int?
     @State private var isUserScrolling = false
+    /// The delayed second re-centre attempt after a lyrics opening;
+    /// cancelled when a newer opening (or a track change) supersedes it.
+    @State private var recenterTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geometry in
@@ -2963,17 +3047,9 @@ private struct IOSMinimalLyricsColumn: View {
                         .onTapGesture(perform: closeLyrics)
                         .accessibilityIdentifier("syncedLyricsScroll")
                         .onAppear {
-                            activeIndex = lyrics.activeIndex(at: clock.progress + 0.2)
-                            followedIndex = activeIndex
-                            if let activeIndex {
-                                Task { @MainActor in
-                                    await Task.yield()
-                                    scrollLyricsTo(proxy, activeIndex, reduceMotion: reduceMotion)
-                                }
-                            }
+                            adoptCursor(proxy: proxy)
                         }
-                        .onChange(of: clock.progress) { _ in
-                            let index = lyrics.activeIndex(at: clock.progress + 0.2)
+                        .onChange(of: lyricsCursor.activeIndex) { index in
                             guard index != activeIndex else { return }
                             activeIndex = index
                             guard !isUserScrolling, let index else { return }
@@ -2991,9 +3067,14 @@ private struct IOSMinimalLyricsColumn: View {
                                 scrollLyricsTo(proxy, index, reduceMotion: reduceMotion)
                             }
                         }
+                        .onChange(of: recenterNonce) { nonce in
+                            guard nonce != 0 else { return }
+                            recenterToCursor(proxy: proxy)
+                        }
                         .onChange(of: player.currentTrack?.id) { _ in
                             activeIndex = nil
                             followedIndex = nil
+                            recenterTask?.cancel()
                         }
                         .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
                             guard let activeIndex else { return }
@@ -3022,6 +3103,39 @@ private struct IOSMinimalLyricsColumn: View {
                     .padding(.horizontal, Theme.Spacing.group)
                 }
             }
+        }
+    }
+
+    /// Jump straight to the line the song is on. Used when the view appears,
+    /// where waiting for the next line change would leave the lyrics parked at
+    /// the top. Scrolling is deferred a turn: the list has not laid out yet
+    /// while `onAppear` runs, and `scrollTo` on an unlaid list does nothing.
+    private func adoptCursor(proxy: ScrollViewProxy) {
+        let index = lyricsCursor.activeIndex
+        activeIndex = index
+        followedIndex = index
+        guard let index else { return }
+        Task { @MainActor in
+            await Task.yield()
+            scrollLyricsTo(proxy, index, reduceMotion: reduceMotion)
+        }
+    }
+
+    /// Re-centre on the sung line when the full-screen lyrics page opens.
+    /// The first attempt runs at once (the list is already laid out — it
+    /// was pre-mounted behind the artwork); the second lands ~0.5 s
+    /// later, after the staged open motion settles, in case the first
+    /// fired before layout settled. Both stand down while the user is
+    /// scrolling by hand, so the 3 s hold keeps working untouched.
+    private func recenterToCursor(proxy: ScrollViewProxy) {
+        guard !isUserScrolling else { return }
+        adoptCursor(proxy: proxy)
+        recenterTask?.cancel()
+        recenterTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            guard !isUserScrolling else { return }
+            adoptCursor(proxy: proxy)
         }
     }
 
