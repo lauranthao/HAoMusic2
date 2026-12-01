@@ -266,10 +266,10 @@ final class SearchViewModel: ObservableObject {
             // result must not wait for the 5s-capped playlists lane.
             var anyLaneFailed = false
             await withTaskGroup(of: (AllSearchLane, MusicAPI.SearchResult?).self) { group in
-                group.addTask { (AllSearchLane.songs, await cappedSearch(trimmed, .songs, 12, 0)) }
-                group.addTask { (AllSearchLane.artists, await cappedSearch(trimmed, .artists, 10, 0)) }
-                group.addTask { (AllSearchLane.albums, await cappedSearch(trimmed, .albums, 10, 0)) }
-                group.addTask { (AllSearchLane.playlists, await cappedSearch(trimmed, .playlists, 10, 0)) }
+                group.addTask { (AllSearchLane.songs, await self.cappedSearch(trimmed, .songs, 12, 0)) }
+                group.addTask { (AllSearchLane.artists, await self.cappedSearch(trimmed, .artists, 10, 0)) }
+                group.addTask { (AllSearchLane.albums, await self.cappedSearch(trimmed, .albums, 10, 0)) }
+                group.addTask { (AllSearchLane.playlists, await self.cappedSearch(trimmed, .playlists, 10, 0)) }
                 for await (lane, result) in group {
                     guard generation == requestGeneration else {
                         group.cancelAll()
