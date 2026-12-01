@@ -581,7 +581,7 @@ struct HomeGreetingHeader: View {
             }
             Spacer()
             Button(action: onPersonalTap) {
-                avatar
+                AccountAvatarImage(avatarURL: avatarURL)
             }
             .buttonStyle(.plain)
             .frame(width: 56, height: 56)
@@ -589,9 +589,16 @@ struct HomeGreetingHeader: View {
             .accessibilityLabel("个人")
         }
     }
+}
 
-    @ViewBuilder
-    private var avatar: some View {
+/// The 56pt circular account avatar the home greeting and every page
+/// title use: the account photo when there is a URL, otherwise the
+/// `person.crop.circle.fill` glyph in tertiary. One shared view so the
+/// two never drift apart (same size, same fallback, same ring).
+struct AccountAvatarImage: View {
+    let avatarURL: URL?
+
+    var body: some View {
         if let avatarURL {
             CachedAsyncImage(url: avatarURL) {
                 fallbackAvatar
@@ -610,6 +617,51 @@ struct HomeGreetingHeader: View {
             .foregroundStyle(.tertiary)
             .frame(width: 56, height: 56)
             .clipShape(Circle())
+    }
+}
+
+/// Big in-content page title + account avatar — the uniform title row
+/// for every browsing page (the home greeting variant is
+/// HomeGreetingHeader). The title sits on the content's leading edge
+/// (`Theme.Layout.contentInset`, 24pt) because it lives inside the scroll
+/// content: the system large title's frame starts at the navigation bar's
+/// 16pt layout margin, which put its ink ~4pt left of the content
+/// (measured 21.3pt vs 24pt, 2026-12-01), and no supported API moves that
+/// frame — so the big title is this row, not the system one. The page
+/// keeps its `.navigationTitle` + `.inline`, so the small title still
+/// shows in the collapsed bar (and macOS still reads the band title from
+/// it). The avatar is the same 56pt account avatar as home, and taps to
+/// the same place: the Settings sheet when signed in, the login sheet
+/// when signed out.
+struct PageTitleHeader: View {
+    let title: String
+
+    @EnvironmentObject private var account: AccountStore
+    @Environment(\.presentSettingsSheet) private var presentSettingsSheet
+    @Environment(\.openLogin) private var openLogin
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.component) {
+            Text(title)
+                .font(Theme.Typography.pageTitle)
+                .lineLimit(1)
+            Spacer()
+            Button(action: onPersonalTap) {
+                AccountAvatarImage(avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) })
+            }
+            .buttonStyle(.plain)
+            .frame(width: 56, height: 56)
+            .contentShape(Circle())
+            .accessibilityLabel("个人")
+        }
+    }
+
+    private func onPersonalTap() {
+        if account.isLoggedIn {
+            presentSettingsSheet()
+        } else {
+            openLogin()
+        }
     }
 }
 

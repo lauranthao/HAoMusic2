@@ -228,8 +228,18 @@ struct ExploreView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
-                categoryChips
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader): the system large title's frame starts
+                // at the nav bar's 16pt margin, ~4pt left of the content.
+                PageTitleHeader(title: "精选")
+                    .padding(.horizontal, Theme.Layout.contentInset)
                     .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
+                categoryChips
+                #if os(macOS)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
 
                 if model.errorMessage != nil {
                     HStack(spacing: Theme.Spacing.small) {
@@ -319,12 +329,12 @@ struct ExploreView: View {
             // below the clearance spacer).
             .padding(.bottom, Theme.Layout.contentInset - 8)
         }
+        // No system title on iOS: the 34pt in-content title above is the
+        // page title (same as home — the small nav title plus the big
+        // in-content title showed the name twice at rest). macOS keeps
+        // the title: the desktop band reads it from the window title.
+        #if os(macOS)
         .navigationTitle("精选")
-        // Same large-title mismatch as HomeView (system title ~21pt vs
-        // 24pt content, and the 22pt section header right below it):
-        // inline, the section header is the title row.
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
         #endif
         .task(id: account.provider) {
             await model.refreshQQCategories()
@@ -506,6 +516,15 @@ struct ToplistsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader). Bottom 24pt + the grid/skeleton's 4pt
+                // top padding = the 28pt section gap.
+                PageTitleHeader(title: "排行榜")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                    .padding(.bottom, Theme.Layout.sectionSpacing - Theme.Layout.pageTopPadding)
+                #endif
                 if !didLoad {
                     ExploreToplistSkeleton()
                         .padding(.horizontal, Theme.Layout.contentInset)
@@ -521,8 +540,10 @@ struct ToplistsView: View {
             }
         }
         .navigationTitle("排行榜")
-        // Same large-title mismatch as HomeView: inline, the grid is the
-        // content and its first card sits on the 24pt line.
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small "排行榜" in the collapsed bar.
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

@@ -32,6 +32,14 @@ struct RecentsView: View {
     var body: some View {
         TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact, spacing: Theme.Layout.sectionSpacing) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader). The 16pt stack spacing + the picker
+                // row's 12pt top padding = the 28pt section gap below it.
+                PageTitleHeader(title: "最近播放")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 HStack {
                     Picker("", selection: $mode) {
                         Text("最近播放").tag(Mode.recent)
@@ -71,6 +79,13 @@ struct RecentsView: View {
                 .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("最近播放")
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small "最近播放" in the collapsed bar.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task(id: "\(account.provider.rawValue)-\(mode)") {
             await load()
         }
@@ -243,12 +258,26 @@ struct CloudView: View {
         #endif
     }
 
+    /// The page title, shared by the navigation title and the in-content
+    /// PageTitleHeader below: "搜索云盘歌曲" while the in-list search is
+    /// open, "音乐云盘" otherwise.
+    private var pageTitle: String {
+        isSearchActive ? String(localized: "搜索云盘歌曲") : String(localized: "音乐云盘")
+    }
+
     private var isFiltering: Bool { TrackSearch.query(model.filter) != nil }
 
     var body: some View {
         ScrollViewReader { proxy in
             list
-                .navigationTitle(isSearchActive ? String(localized: "搜索云盘歌曲") : String(localized: "音乐云盘"))
+                .navigationTitle(pageTitle)
+                // The big title is the in-content PageTitleHeader in list
+                // (on the 24pt content edge); the system large title's frame
+                // starts at the nav bar's 16pt margin, ~4pt left of the
+                // content. Inline keeps the small title in the collapsed bar.
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
                 #if os(iOS)
                 .scrollDismissesKeyboard(.interactively)
                 .toolbar {
@@ -280,6 +309,15 @@ struct CloudView: View {
         let displayed = model.filteredTracks
         return TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact, spacing: Theme.Layout.sectionSpacing) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader). The 16pt stack spacing + the action
+                // row's 12pt top padding = the 28pt section gap below it
+                // (24pt while the search bar is open: its top padding is 8).
+                PageTitleHeader(title: pageTitle)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 header(matchCount: displayed.count)
             }
             .id("cloudTop")

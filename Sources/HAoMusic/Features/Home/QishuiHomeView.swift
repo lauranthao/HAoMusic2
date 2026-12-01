@@ -7,6 +7,8 @@ import SwiftUI
 struct QishuiHomeView: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
+    @Environment(\.openDestination) private var openDestination
+    @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @StateObject private var charts = HomeViewModel.qishui
     @StateObject private var discovery = HomeDiscoveryModel.shared
     @State private var scenes: [QishuiListeningScene] = []
@@ -22,9 +24,42 @@ struct QishuiHomeView: View {
     /// SF Symbol size for the tile icon; no Theme icon-size token exists.
     private static let tileIconSize: CGFloat = 26
 
+    /// No profile, or an empty nickname, means greeting only.
+    private var displayName: String? {
+        guard let nickname = account.profile?.nickname, !nickname.isEmpty else { return nil }
+        return nickname
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                // Big greeting title + avatar, like home on every other
+                // platform: the small nav "推荐" is gone on iOS (same
+                // reason as HomeView — it duplicated the big title).
+                HomeGreetingHeader(
+                    greeting: HomeGreeting.text(),
+                    displayName: displayName,
+                    avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) },
+                    onPersonalTap: {
+                        if account.isLoggedIn {
+                            presentSettingsSheet()
+                        } else {
+                            showingLogin = true
+                        }
+                    }
+                )
+                .padding(.horizontal, Theme.Layout.contentInset)
+
+                // Featured row from Qishui's own featured content: its
+                // radios are playlists, so the top row is the radios as
+                // featured cards. No Hero — Qishui has no `.playlists`
+                // slot. Empty until the radios land: never a placeholder.
+                if case .playlists(let lists) = discovery.contents[.radios] {
+                    FeaturedCardsRow(playlists: lists,
+                                     onPlay: { playPlaylist($0) },
+                                     onOpen: { openDestination(.playlist($0)) })
+                }
+
                 listeningModes
 
                 if !charts.toplists.isEmpty {
@@ -40,11 +75,11 @@ struct QishuiHomeView: View {
             .padding(.bottom, Theme.Layout.contentInset - 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // No system title on iOS: the 34pt greeting above is the page
+        // title (same as home). macOS keeps the title: the desktop band
+        // reads it from the window title.
+        #if os(macOS)
         .navigationTitle("推荐")
-        // Same large-title mismatch as HomeView (system title ~21pt vs
-        // 24pt content): inline, the "听歌模式" header is the title row.
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
         #endif
         .task(id: account.sessionRevision) {
             await charts.load(loggedIn: account.isLoggedIn)

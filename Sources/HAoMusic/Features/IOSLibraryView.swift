@@ -38,6 +38,13 @@ struct IOSLibraryView: View {
             // sections, 10pt between a section header and its content
             // (each header + content pair is wrapped in its own VStack).
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader): the system large title's frame starts
+                // at the nav bar's 16pt margin, ~4pt left of the content.
+                PageTitleHeader(title: "我的")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+
                 if let profile = account.profile {
                     profileCard(profile: profile)
                         .padding(.horizontal, Theme.Layout.contentInset)
@@ -167,12 +174,12 @@ struct IOSLibraryView: View {
         .task(id: account.provider.rawValue) {
             await loadRecents()
         }
+        // No system title on iOS: the 34pt in-content title above is the
+        // page title (same as home — the small nav title plus the big
+        // in-content title showed the name twice at rest). macOS keeps
+        // the title: the desktop band reads it from the window title.
+        #if os(macOS)
         .navigationTitle("我的")
-        #if os(iOS)
-        // No large title: the system large title sits ~4pt left of the
-        // 24pt content edge (same as 首页 "推荐"); the inline title
-        // keeps the whole page on the 24pt line.
-        .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -521,12 +528,23 @@ struct LibrarySectionView: View {
         }
     }
 
+    private var sectionTitle: String {
+        section == .createdPlaylists ? String(localized: "创建的歌单") : String(localized: "收藏的歌单")
+    }
+
     var body: some View {
         ScrollView {
             // Same list rows as the embedded created-playlist list
             // (56pt artwork, 12pt vertical padding, dividers between
             // rows), on the same 24pt line as every other page.
             VStack(alignment: .leading, spacing: 0) {
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader). Bottom 16pt + the first row's 12pt
+                // vertical padding = the 28pt section gap; the empty state
+                // keeps its own 40pt top breathing below it.
+                PageTitleHeader(title: sectionTitle)
+                    .padding(.bottom, Theme.Layout.sectionSpacing - Theme.Spacing.control)
+
                 if playlists.isEmpty {
                     Text(section == .createdPlaylists ? String(localized: "还没有创建歌单") : String(localized: "暂无收藏歌单"))
                         .font(Theme.Typography.secondary)
@@ -571,8 +589,12 @@ struct LibrarySectionView: View {
             .padding(.top, Theme.Layout.pageTopPadding)
             .padding(.bottom, Theme.Layout.contentInset - 8)
         }
-        .navigationTitle(section == .createdPlaylists ? String(localized: "创建的歌单") : String(localized: "收藏的歌单"))
+        .navigationTitle(sectionTitle)
         #if os(iOS)
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small title in the collapsed bar.
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }

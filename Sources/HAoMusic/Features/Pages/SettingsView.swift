@@ -13,11 +13,15 @@ import Combine
 /// It also keeps the stack apart from `SettingsView`, which re-renders on
 /// every settings change.
 struct SettingsSheet: View {
-    // Inline, not large: the large title's leading edge sits ~4pt left of
-    // the form content (same mismatch as the home tab's "推荐" title), so
-    // the two never line up. The navigation bar still shows "设置" once
-    // scrolled.
-    var titleDisplayMode: NavigationBarItem.TitleDisplayMode = .inline
+    // Large, not inline: a Form cannot host the in-content
+    // PageTitleHeader the browsing pages use (a title row above the Form
+    // would be pinned chrome, not a scrolling title, and the brief
+    // forbids changing Form sizes) — so the sheet keeps the system large
+    // title, which is Apple's own pattern over a grouped Form (the Form's
+    // inset matches the title's edge there). No avatar: this sheet IS the
+    // account avatar's destination, and a system large title cannot carry
+    // a trailing avatar.
+    var titleDisplayMode: NavigationBarItem.TitleDisplayMode = .large
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openDestination) private var openDestination
     @State private var path: [SettingsView.SettingsPage] = []

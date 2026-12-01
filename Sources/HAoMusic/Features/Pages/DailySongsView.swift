@@ -14,9 +14,19 @@ struct DailySongsView: View {
         let displayed = isLoading || errorMessage != nil ? [] : tracks
         TrackListScrollView(trackIDs: displayed.map(\.id)) {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
-                header
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader); the title header carries the page-top
+                // padding now, so the date header below drops its own.
+                PageTitleHeader(title: "每日推荐")
                     .padding(.horizontal, Theme.Layout.contentInset)
                     .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
+                header
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    #if os(macOS)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                    #endif
                 if isLoading {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 300)
                 } else if let errorMessage {
@@ -45,6 +55,13 @@ struct DailySongsView: View {
                 .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("每日推荐")
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small "每日推荐" in the collapsed bar.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         // Plain background: cover bleed lives only behind the player and
         // detail headers; this page's banner already carries the cover.
         .task(id: account.provider) {

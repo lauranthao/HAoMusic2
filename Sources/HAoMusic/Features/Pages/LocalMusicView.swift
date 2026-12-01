@@ -43,6 +43,14 @@ struct LocalMusicView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader); the title header carries the page-top
+                // padding now, so the header rows below drop their own.
+                PageTitleHeader(title: "本地音乐")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 if isSelecting { selectionHeader } else { header }
 
                 searchField
@@ -86,8 +94,10 @@ struct LocalMusicView: View {
         .background(Platform.windowBackgroundColor)
         .navigationTitle("本地音乐")
         #if os(iOS)
-        // No large title: the system large title sits ~4pt left of the
-        // 24pt content edge (same as 首页 "推荐").
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small "本地音乐" in the collapsed bar.
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .filePickerHost(filePicker)
@@ -167,7 +177,11 @@ struct LocalMusicView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Theme.Layout.contentInset)
+        #if os(macOS)
+        // iOS drops this: the in-content "本地音乐" title header above
+        // carries the page-top padding there.
         .padding(.top, Theme.Layout.sectionHeaderSpacing)
+        #endif
     }
 
     private var importButton: some View {
@@ -251,7 +265,11 @@ struct LocalMusicView: View {
         .font(Theme.Typography.caption.weight(.medium))
         .buttonStyle(.borderless)
         .padding(.horizontal, Theme.Layout.contentInset)
+        #if os(macOS)
+        // iOS drops this: the in-content "本地音乐" title header above
+        // carries the page-top padding there.
         .padding(.top, Theme.Layout.sectionHeaderSpacing)
+        #endif
     }
 
     // MARK: - Search
@@ -657,6 +675,14 @@ private struct LocalMusicRecentView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader); the title header carries the page-top
+                // padding now, so the count row below drops its own.
+                PageTitleHeader(title: "最近播放")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 HStack(spacing: Theme.Spacing.small) {
                     Text("最近播放 \(store.recentlyPlayed.count) 首")
                         .font(Theme.Typography.caption)
@@ -679,7 +705,11 @@ private struct LocalMusicRecentView: View {
                     .disabled(store.recentlyPlayed.isEmpty)
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
+                #if os(macOS)
+                // iOS drops this: the in-content "最近播放" title header
+                // above carries the page-top padding there.
                 .padding(.top, Theme.Layout.sectionHeaderSpacing)
+                #endif
 
                 if store.recentlyPlayed.isEmpty {
                     EmptyStateView(icon: "clock", title: "还没有最近播放",
@@ -706,6 +736,10 @@ private struct LocalMusicRecentView: View {
         .background(Platform.windowBackgroundColor)
         .navigationTitle("最近播放")
         #if os(iOS)
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small "最近播放" in the collapsed bar.
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .alert("移除这首本地歌曲？", isPresented: $confirmRemoval) {
@@ -779,6 +813,14 @@ private struct LocalMusicGroupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader); the title header carries the page-top
+                // padding now, so the count row below drops its own.
+                PageTitleHeader(title: liveTitle)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 HStack(spacing: Theme.Spacing.small) {
                     Text("\(tracks.count) 首")
                         .font(Theme.Typography.caption)
@@ -801,7 +843,11 @@ private struct LocalMusicGroupView: View {
                     .disabled(tracks.isEmpty)
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
+                #if os(macOS)
+                // iOS drops this: the in-content title header above carries
+                // the page-top padding there.
                 .padding(.top, Theme.Layout.sectionHeaderSpacing)
+                #endif
 
                 LazyVStack(spacing: 1) {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
@@ -822,6 +868,10 @@ private struct LocalMusicGroupView: View {
         .background(Platform.windowBackgroundColor)
         .navigationTitle(liveTitle)
         #if os(iOS)
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small title in the collapsed bar.
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .alert("移除这首本地歌曲？", isPresented: $confirmRemoval) {

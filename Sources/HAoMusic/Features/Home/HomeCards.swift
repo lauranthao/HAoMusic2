@@ -165,3 +165,119 @@ struct SongRowsSkeleton: View {
         .padding(.horizontal, Theme.Layout.contentInset - Theme.Spacing.small)
     }
 }
+
+// MARK: - Featured row
+
+/// Apple Music-style featured row: the Hero card plus the next featured
+/// cards from the same platform's featured list, side by side in one
+/// horizontal scroll — never a lone full-width card at the top of home.
+///
+/// The cards are the unchanged `FeaturedCard` (340pt, glass play button);
+/// only the row is new. The caller passes the platform's own featured
+/// lists — NetEase `recommendPlaylists`, QQ / Kugou the discovery
+/// `.playlists` slot, Bodian the `.personalPlaylists` slot, Qishui the
+/// `.radios` slot — so a platform with a single featured item still fills
+/// the row from its own next items, and a platform with no featured list
+/// renders nothing at all. An empty list renders nothing: never a
+/// placeholder, never another platform's content.
+struct FeaturedCardsRow: View {
+    /// How many featured cards the row shows at most: the Hero plus the
+    /// next five from the same platform's featured list.
+    static let maxCards = 6
+    /// Widest a featured card gets: the 0.86 width below would stretch
+    /// the 340pt card past a useful shape on iPad / macOS columns.
+    static let maxCardWidth: CGFloat = 480
+
+    let playlists: [PlaylistSummary]
+    let onPlay: (Int) -> Void
+    let onOpen: (Int) -> Void
+
+    /// Card width for a column of `availableWidth`: 86% of the content
+    /// column (contentInset on each side), so the next card peeks in and
+    /// the row reads as swipeable — the same 0.86 the song-column shelves
+    /// use. Floored so an SE-width column still fits a readable card.
+    static func cardWidth(availableWidth: CGFloat) -> CGFloat {
+        let contentWidth = max(0, availableWidth - 2 * Theme.Layout.contentInset)
+        return min(maxCardWidth, max(240, contentWidth * 0.86))
+    }
+
+    /// Row height: the 340pt card plus the shelf's 6pt breathing above
+    /// and below, the same breathing every other shelf carries.
+    static var rowHeight: CGFloat { FeaturedCard.cardHeight + 2 * Theme.Layout.shelfVerticalBreathing }
+
+    var body: some View {
+        if !playlists.isEmpty {
+            GeometryReader { geometry in
+                let cardWidth = Self.cardWidth(availableWidth: geometry.size.width)
+                SectionShelfScroll(edgeInset: Theme.Layout.contentInset) {
+                    ForEach(Array(playlists.prefix(Self.maxCards)), id: \.id) { playlist in
+                        FeaturedCard(
+                            coverURL: playlist.coverURL?.resizedImageURL(768),
+                            title: playlist.name,
+                            subtitle: playlist.copywriter,
+                            onPlay: { onPlay(playlist.id) },
+                            onOpen: { onOpen(playlist.id) }
+                        )
+                        .frame(width: cardWidth)
+                    }
+                }
+            }
+            .frame(height: Self.rowHeight)
+        }
+    }
+}
+
+/// Loading placeholder for `FeaturedCardsRow`: the same card width and
+/// row height, three skeleton cards in the same scroll container, so the
+/// page does not jump when the featured lists land.
+struct FeaturedCardsRowSkeleton: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let cardWidth = FeaturedCardsRow.cardWidth(availableWidth: geometry.size.width)
+            SectionShelfScroll(edgeInset: Theme.Layout.contentInset) {
+                ForEach(0..<3, id: \.self) { _ in
+                    FeaturedCardSkeleton()
+                        .frame(width: cardWidth)
+                }
+            }
+        }
+        .frame(height: FeaturedCardsRow.rowHeight)
+    }
+}
+
+// MARK: - Recently played shelf
+
+/// 最近播放 as Apple Music "Recently Played": a horizontal row of
+/// square cards — cover on top, song title + artist below — the same
+/// 160pt `CoverCardBody` every other home cover shelf uses, not the
+/// song-row columns it used to be.
+///
+/// Tap plays that song out of the recents list (the same call the full
+/// 最近播放 page uses: `source: .none`, `context: .recents`). The
+/// header's see-all still opens the full list, where the per-row
+/// download / menu actions live — the cards carry only the primary
+/// action, the same trade-off every cover shelf makes.
+struct RecentPlaysShelf: View {
+    let tracks: [Track]
+    var seeAll: (() -> Void)?
+    let onPlay: (Track) -> Void
+
+    var body: some View {
+        Shelf(title: "最近播放", seeAll: seeAll, largeTitle: true,
+              rowHeight: Theme.Layout.coverShelfHeight) {
+            ForEach(Array(tracks.prefix(12).enumerated()), id: \.element.id) { index, track in
+                Button { onPlay(track) } label: {
+                    CoverCardBody(
+                        coverURL: track.album.picUrl?.resizedImageURL(384),
+                        title: track.name,
+                        subtitle: track.artistNames.isEmpty ? nil : track.artistNames,
+                        titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                        titleFont: Theme.Typography.homeCardTitle
+                    )
+                }
+                .buttonStyle(.plain)
+                .staggeredAppearance(index: index, id: "home-recents-\(track.id)")
+            }
+        }
+    }
+}

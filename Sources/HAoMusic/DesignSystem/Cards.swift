@@ -90,7 +90,7 @@ struct Shelf<Content: View>: View {
     let title: LocalizedStringKey
     var seeAll: (() -> Void)?
     var spacing: CGFloat = Theme.Spacing.component
-    /// Home shelves use the 28pt section title; everywhere else keeps
+    /// Home shelves use the 22pt section title; everywhere else keeps
     /// the 22pt default. Opt-in only.
     var largeTitle: Bool = false
     /// Height of one row of cards.

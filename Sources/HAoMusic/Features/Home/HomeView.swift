@@ -77,7 +77,7 @@ struct HomeView: View {
                 case .error(let message):
                     // 榜单挂了不等于首页没内容：该平台自己的发现栏
                     //（或每日）已加载出来时直接显示，不要整页只剩
-                    // 报错（Coda 的首页也是这么渲染的）。什么都没
+                    // 报错（榜单只是首页的一部分）。什么都没
                     // 加载出来时才保留整页报错和重试。
                     if !discovery.contents.isEmpty || !model.dailySongs.isEmpty || discovery.isLoading {
                         loadedBody
@@ -96,13 +96,14 @@ struct HomeView: View {
                     loadedBody
                 }
             }
+            // No system title on iOS: the 34pt greeting below is the page
+            // title, and it sits on the 24pt content edge — the system
+            // large title's frame starts at the nav bar's 16pt margin,
+            // which put its ink ~4pt left of the content (measured
+            // 21.3pt vs 24pt, 2026-12-01). macOS keeps the title: the
+            // desktop band reads it from the window title.
+            #if os(macOS)
             .navigationTitle("推荐")
-            // Large title sits ~4pt left of the 24pt content edge
-            // (measured 21.3pt vs 24pt) and duplicates the 34pt greeting
-            // below it: inline, so the greeting is the page title and
-            // the top bar still shows "推荐" once scrolled.
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
             #endif
             .task(id: "\(account.sessionRevision)-\(account.isLoggedIn)") {
                 await model.load(loggedIn: account.isLoggedIn)
@@ -160,12 +161,10 @@ struct HomeView: View {
                         .frame(width: 100, height: 22)
                 }
             }
-            // Featured card placeholder: the same 340pt footprint as
-            // FeaturedCard (the skeleton reads FeaturedCard.cardHeight,
-            // so it follows the hero height with no separate value to
-            // keep in sync); the width matches the real card via the
-            // shared insets, so loading swaps into content without a jump.
-            FeaturedCardSkeleton()
+            // Featured row placeholder: the same card width and row
+            // height as FeaturedCardsRow, so loading swaps into content
+            // without a jump.
+            FeaturedCardsRowSkeleton()
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.component) {
                     ForEach(0..<3, id: \.self) { _ in
@@ -339,24 +338,23 @@ struct HomeView: View {
         return nickname
     }
 
-    /// Hero card for the first recommended playlist. NetEase takes the
-    /// first recommended playlist; other platforms take the first list
-    /// of their discovery `.playlists` slot. No list, no card — never
-    /// a placeholder, never invented data.
+    /// Featured row: the Hero plus the next featured cards from the
+    /// same platform's featured list, in one horizontal scroll — never
+    /// a lone full-width card. NetEase takes `recommendPlaylists`;
+    /// QQ / Kugou take the discovery `.playlists` slot; Bodian takes
+    /// `.personalPlaylists` (it has no `.playlists` slot). No list,
+    /// no row — never a placeholder, never another platform's content.
+    /// No horizontal padding of its own: the row's scroll track
+    /// reaches the column edges and carries the content inset inside.
     private var featuredSection: some View {
         Group {
-            if let playlist = featuredPlaylist {
-                FeaturedCard(
-                    coverURL: playlist.coverURL?.resizedImageURL(768),
-                    title: playlist.name,
-                    subtitle: playlist.copywriter,
-                    onPlay: { playPlaylist(playlist.id) },
-                    onOpen: { openDestination(.playlist(playlist.id)) }
-                )
-                .padding(.horizontal, Theme.Layout.contentInset)
+            if !featuredPlaylists.isEmpty {
+                FeaturedCardsRow(playlists: featuredPlaylists,
+                                 onPlay: { playPlaylist($0) },
+                                 onOpen: { openDestination(.playlist($0)) })
                 #if os(iOS)
                 // Hero section gaps are 30pt: the shared sectionSpacing
-                // is 28pt on iOS, so the card carries the extra 2pt
+                // is 28pt on iOS, so the row carries the extra 2pt
                 // above and below. macOS keeps its 34pt sectionSpacing
                 // token (coordinator call — see W-D report).
                 .padding(.vertical, 30 - Theme.Layout.sectionSpacing)
@@ -365,36 +363,51 @@ struct HomeView: View {
         }
     }
 
-    private var featuredPlaylist: PlaylistSummary? {
+    private var featuredPlaylists: [PlaylistSummary] {
         if account.provider == .netease {
-            return model.recommendPlaylists.first
+            return model.recommendPlaylists
+        }
+        if account.provider == .bodian {
+            if case .playlists(let lists) = discovery.contents[.personalPlaylists] {
+                return lists
+            }
+            return []
         }
         if case .playlists(let lists) = discovery.contents[.playlists] {
-            return lists.first
+            return lists
         }
-        return nil
+        return []
     }
 
     /// 最近播放, on the same rules as IOSMainWindow / RecentsView:
     /// hidden when signed out or on QQ (no endpoint), an error row with
     /// retry on failure, and hidden entirely when the load succeeds
-    /// empty. Three songs per column, like 近期热播; the stock compact
-    /// rows carry no extra copy.
+    /// empty. Loaded, it is Apple Music "Recently Played": a horizontal
+    /// row of square cards, not song-row columns; the header's see-all
+    /// still opens the full list.
     private var recentsSection: some View {
         Group {
             if account.isLoggedIn, account.provider != .qq,
                model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    if model.recentsLoading && model.recentPlays.isEmpty {
+                if model.recentsLoading && model.recentPlays.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
                         SongRowsSkeleton()
-                    } else if model.recentsFailed && model.recentPlays.isEmpty {
+                    }
+                } else if model.recentsFailed && model.recentPlays.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
                         ShelfErrorRow(message: model.recentsErrorMessage ?? String(localized: "网络连接失败")) {
                             Task { await model.loadRecents(force: true) }
                         }
-                    } else if !model.recentPlays.isEmpty {
-                        songColumnShelf(tracks: model.recentPlays.map(\.song), rowsPerColumn: 3)
+                    }
+                } else if !model.recentPlays.isEmpty {
+                    RecentPlaysShelf(tracks: model.recentPlays.map(\.song),
+                                     seeAll: { openDestination(.recents) }) { track in
+                        player.play(tracks: model.recentPlays.map(\.song), source: .none,
+                                    startAt: track, context: .recents)
                     }
                 }
             }

@@ -150,7 +150,7 @@ private struct DesktopLyricsBox: View {
                 VStack(spacing: Theme.Spacing.tight) {
                     if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                         Text(romaji)
-                            .font(.system(size: 15, weight: .semibold, design: .default))
+                            .font(.system(size: 14, weight: .medium, design: .default))
                             .foregroundStyle(.white.opacity(0.78))
                             .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
                             .contentTransition(.opacity)
@@ -160,7 +160,7 @@ private struct DesktopLyricsBox: View {
                         .contentTransition(.opacity)
                     if settings.showLyricsTranslation, let translation = line.translation {
                         Text(translation)
-                            .font(.system(size: 16, weight: .semibold, design: .default))
+                            .font(.system(size: 15, weight: .medium, design: .default))
                             .foregroundStyle(.white.opacity(0.78))
                             .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
                             .contentTransition(.opacity)
@@ -201,8 +201,8 @@ private struct DesktopLyricsBox: View {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: !player.isPlaying)) { _ in
                 LyricText(
                     line: line,
-                    size: 26,
-                    weight: .bold,
+                    size: 24,
+                    weight: .semibold,
                     color: .white,
                     alignment: .center,
                     rounded: false,
@@ -212,8 +212,8 @@ private struct DesktopLyricsBox: View {
         } else {
             LyricText(
                 line: line,
-                size: 26,
-                weight: .bold,
+                size: 24,
+                weight: .semibold,
                 color: .white,
                 alignment: .center,
                 rounded: false

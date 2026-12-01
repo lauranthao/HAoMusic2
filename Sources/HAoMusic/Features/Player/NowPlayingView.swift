@@ -1904,10 +1904,10 @@ struct NowPlayingView: View {
     private func bigLyricLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
         DistanceLyricRow(
             line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
-            mainActiveSize: 32, mainInactiveSize: 24,
-            mainActiveWeight: .bold, mainInactiveWeight: .semibold,
-            subActiveSize: 18, subInactiveSize: 16,
-            translationActiveSize: 19, translationInactiveSize: 17,
+            mainActiveSize: 28, mainInactiveSize: 22,
+            mainActiveWeight: .semibold, mainInactiveWeight: .regular,
+            subActiveSize: 17, subInactiveSize: 15,
+            translationActiveSize: 17, translationInactiveSize: 15,
             rowSpacing: Theme.Spacing.tight, centered: false
         ) {
             player.seek(to: line.time)
@@ -1923,13 +1923,12 @@ struct NowPlayingView: View {
     private func landscapeKaraokeLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
         DistanceLyricRow(
             line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
-            // Round 3: the active line was 38 bold — the largest type in
-            // the player. It drops to the settled lyric main size, 32
-            // bold (chen 2026-12-01 08:55: 歌词字号不动, i.e. 32pt).
-            mainActiveSize: 32, mainInactiveSize: 24,
-            mainActiveWeight: .bold, mainInactiveWeight: .medium,
-            subActiveSize: 18, subInactiveSize: 16,
-            translationActiveSize: 19, translationInactiveSize: 17,
+            // All-pages font pass: the active line follows the settled
+            // lyric main size, 28 semibold (inactive 22 regular).
+            mainActiveSize: 28, mainInactiveSize: 22,
+            mainActiveWeight: .semibold, mainInactiveWeight: .regular,
+            subActiveSize: 17, subInactiveSize: 15,
+            translationActiveSize: 17, translationInactiveSize: 15,
             rowSpacing: Theme.Spacing.small, centered: true
         ) {
             player.seek(to: line.time)
@@ -2510,10 +2509,10 @@ private struct IOSImmersiveLyricsColumn: View {
     private func lyricLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
         DistanceLyricRow(
             line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
-            mainActiveSize: 32, mainInactiveSize: 24,
-            mainActiveWeight: .bold, mainInactiveWeight: .semibold,
-            subActiveSize: 18, subInactiveSize: 16,
-            translationActiveSize: 19, translationInactiveSize: 17,
+            mainActiveSize: 28, mainInactiveSize: 22,
+            mainActiveWeight: .semibold, mainInactiveWeight: .regular,
+            subActiveSize: 17, subInactiveSize: 15,
+            translationActiveSize: 17, translationInactiveSize: 15,
             rowSpacing: Theme.Spacing.tight, centered: false
         ) {
             player.seek(to: line.time)
@@ -3150,10 +3149,10 @@ private struct IOSMinimalLyricsColumn: View {
     ) -> some View {
         DistanceLyricRow(
             line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
-            mainActiveSize: 22, mainInactiveSize: 20,
-            mainActiveWeight: .bold, mainInactiveWeight: .bold,
-            subActiveSize: 16, subInactiveSize: 14,
-            translationActiveSize: 16, translationInactiveSize: 14,
+            mainActiveSize: 20, mainInactiveSize: 17,
+            mainActiveWeight: .semibold, mainInactiveWeight: .medium,
+            subActiveSize: 15, subInactiveSize: 13,
+            translationActiveSize: 15, translationInactiveSize: 13,
             rowSpacing: Theme.Spacing.tight, centered: false,
             horizontalPadding: Theme.Spacing.control, verticalPadding: Theme.Spacing.tight
         ) {
@@ -3603,7 +3602,7 @@ struct MiniLyricsView: View {
     @ViewBuilder
     private func line(_ line: LyricLine?, emphasized: Bool) -> some View {
         Text(line?.text.isEmpty == false ? line!.text : " ")
-            .font(emphasized ? .system(size: 19, weight: .bold) : .system(size: 15, weight: .medium))
+            .font(emphasized ? .system(size: 17, weight: .semibold) : .system(size: 14, weight: .regular))
             .foregroundStyle(.white.opacity(emphasized ? 1 : 0.45))
             .lineLimit(1)
             .multilineTextAlignment(.center)

@@ -379,6 +379,13 @@ struct ArtistSectionView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader); the stack's own top padding is the
+                // title header's page-top breathing.
+                PageTitleHeader(title: section.title)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                #endif
                 if section == .songs {
                     TrackListView(tracks: songs, style: .compact, source: .artist(artistID),
                                   context: artistName.map { .artist(id: artistID, name: $0) })
@@ -428,6 +435,10 @@ struct ArtistSectionView: View {
         }
         .navigationTitle(section.title)
         #if os(iOS)
+        // The big title is the in-content PageTitleHeader above (on the
+        // 24pt content edge); the system large title's frame starts at the
+        // nav bar's 16pt margin, ~4pt left of the content. Inline keeps the
+        // small title in the collapsed bar.
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { if !didLoad { await loadMore() } }

@@ -376,12 +376,12 @@ struct SearchView: View {
             }
         }
         #endif
+        // No system title on iOS: the 34pt in-content title above is the
+        // page title (same as home — the small nav title plus the big
+        // in-content title showed the name twice at rest). macOS keeps
+        // the title: the desktop band reads it from the window title.
+        #if os(macOS)
         .navigationTitle("搜索")
-        // Same large-title mismatch as HomeView (system title ~21pt vs
-        // 24pt content): inline, so the tab picker / history header is
-        // the first content row on the 24pt line.
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
         #endif
         .task(id: model.tab) {
             await model.load(tab: model.tab)
@@ -438,6 +438,13 @@ struct SearchView: View {
     private var mixedResults: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                #if os(iOS)
+                // Big title + avatar on the 24pt content edge (see
+                // PageTitleHeader), under the pinned search field.
+                PageTitleHeader(title: "搜索")
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, Theme.Layout.pageTopPadding)
+                #endif
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
 
@@ -475,7 +482,11 @@ struct SearchView: View {
         .controlSize(.large)
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
+        #if os(macOS)
+        // iOS drops this: the in-content "搜索" title header above
+        // carries the page-top padding there.
         .padding(.top, Theme.Layout.pageTopPadding)
+        #endif
     }
 
     private var emptySearchPrompt: some View {
@@ -525,7 +536,11 @@ struct SearchView: View {
                     .padding(.horizontal, Theme.Layout.emptyStateInset)
             }
         }
+        #if os(macOS)
+        // iOS drops this: the in-content "搜索" title header above
+        // carries the page-top padding there.
         .padding(.top, Theme.Layout.pageTopPadding)
+        #endif
         .task(id: MusicProviderContext.shared.authenticationKey) {
             await model.loadHotWordsIfNeeded()
         }
