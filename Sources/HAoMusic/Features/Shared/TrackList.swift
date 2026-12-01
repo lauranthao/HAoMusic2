@@ -50,21 +50,34 @@ private final class TrackRowPlaybackState: ObservableObject {
     func retarget(to trackID: Int) {
         cancellables.removeAll()
         let player = PlayerService.shared
+        // NOTE: `assign(to: &$isCurrent)` returns Void, not an
+        // AnyCancellable — it cannot be stored or cancelled, so a
+        // retarget could never drop the old subscriptions. sink +
+        // [weak self] keeps the subscription cancellable (and avoids
+        // the self -> cancellables -> subscriber -> self retain cycle
+        // that `assign(to:on:)` would build); the Task hop keeps the
+        // write on the main actor.
         player.$currentTrack
             .map { $0?.id == trackID }
             .removeDuplicates()
-            .assign(to: &$isCurrent)
+            .sink { [weak self] value in
+                Task { @MainActor in self?.isCurrent = value }
+            }
             .store(in: &cancellables)
         player.$isPlaying
             .combineLatest(player.$showNowPlaying)
             .map { isPlaying, showNowPlaying in isPlaying && !showNowPlaying }
             .removeDuplicates()
-            .assign(to: &$indicatorAnimating)
+            .sink { [weak self] value in
+                Task { @MainActor in self?.indicatorAnimating = value }
+            }
             .store(in: &cancellables)
         AccountStore.shared.$likedTrackIDs
             .map { $0.contains(trackID) }
             .removeDuplicates()
-            .assign(to: &$isLiked)
+            .sink { [weak self] value in
+                Task { @MainActor in self?.isLiked = value }
+            }
             .store(in: &cancellables)
     }
 }
