@@ -103,8 +103,8 @@ final class SearchViewModel: ObservableObject {
         setQuery(trimmed)
     }
 
-    func setQuery(_ newQuery: String) {
-        guard newQuery != query else { return }
+    func setQuery(_ newQuery: String, force: Bool = false) {
+        guard force || newQuery != query else { return }
         query = newQuery
         generation &+= 1
         loadedTabs.removeAll()
@@ -116,6 +116,18 @@ final class SearchViewModel: ObservableObject {
         artists = []
         albums = []
         playlists = []
+    }
+
+    /// Provider switched while the page is open: re-run the same query
+    /// against the new platform instead of leaving the old platform's
+    /// results on screen. The search field text is untouched (the view
+    /// owns it); the tab falls back to .all when the new platform does
+    /// not support the old tab.
+    func reloadForProviderChange() {
+        if !Self.supports(tab, provider: MusicProviderContext.shared.current) {
+            tab = .all
+        }
+        setQuery(query, force: true)
     }
 
     /// 当前平台支不支持这个 tab（SearchViewModel.supports）。
@@ -140,15 +152,23 @@ final class SearchViewModel: ObservableObject {
         return try await MusicAPI.search(keyword, type: type, limit: limit, offset: offset)
     }
 
+    /// Lanes of the 综合 tab, so each publishes the moment it lands
+    /// instead of waiting for the slowest lane.
+    private enum AllSearchLane {
+        case songs, artists, albums, playlists
+    }
+
     /// 非网易的单平台搜索加 5 秒封顶：一个慢源不许拖住界面（原 QQ
     /// 搜索的做法）。网易保持原有行为，不加封顶。
+    /// Both legs are children of one task group, so cancelling the
+    /// enclosing .task (tab switch / page gone) cancels the search work
+    /// with it instead of leaving a detached Task to run to completion.
     private func cappedSearch(_ keyword: String, _ type: MusicAPI.SearchType, _ limit: Int, _ offset: Int) async -> MusicAPI.SearchResult? {
         guard MusicProviderContext.shared.current != .netease else {
             return try? await searchSupported(keyword, type, limit, offset)
         }
-        let work = Task { try? await self.searchSupported(keyword, type, limit, offset) }
-        let first = await withTaskGroup(of: MusicAPI.SearchResult?.self) { group in
-            group.addTask { await work.value }
+        return await withTaskGroup(of: MusicAPI.SearchResult?.self) { group in
+            group.addTask { try? await self.searchSupported(keyword, type, limit, offset) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 return nil
@@ -157,8 +177,6 @@ final class SearchViewModel: ObservableObject {
             group.cancelAll()
             return first
         }
-        if first == nil { work.cancel() }
-        return first
     }
 
     /// Suggestion rows for a query, from the current platform's real
@@ -244,18 +262,30 @@ final class SearchViewModel: ObservableObject {
         // instead of keeping an empty result for this query.
         switch tab {
         case .all:
-            async let songsTask = cappedSearch(trimmed, .songs, 12, 0)
-            async let artistsTask = cappedSearch(trimmed, .artists, 10, 0)
-            async let albumsTask = cappedSearch(trimmed, .albums, 10, 0)
-            async let playlistsTask = cappedSearch(trimmed, .playlists, 10, 0)
-            let (songResult, artistResult, albumResult, playlistResult) =
-                await (songsTask, artistsTask, albumsTask, playlistsTask)
+            // Each lane publishes the moment it lands: a 300ms songs
+            // result must not wait for the 5s-capped playlists lane.
+            var anyLaneFailed = false
+            await withTaskGroup(of: (AllSearchLane, MusicAPI.SearchResult?).self) { group in
+                group.addTask { (AllSearchLane.songs, await cappedSearch(trimmed, .songs, 12, 0)) }
+                group.addTask { (AllSearchLane.artists, await cappedSearch(trimmed, .artists, 10, 0)) }
+                group.addTask { (AllSearchLane.albums, await cappedSearch(trimmed, .albums, 10, 0)) }
+                group.addTask { (AllSearchLane.playlists, await cappedSearch(trimmed, .playlists, 10, 0)) }
+                for await (lane, result) in group {
+                    guard generation == requestGeneration else {
+                        group.cancelAll()
+                        return
+                    }
+                    if result == nil { anyLaneFailed = true }
+                    switch lane {
+                    case .songs: songs = result?.songs ?? []
+                    case .artists: artists = result?.artists ?? []
+                    case .albums: albums = result?.albums ?? []
+                    case .playlists: playlists = result?.playlists ?? []
+                    }
+                }
+            }
             guard generation == requestGeneration else { return }
-            songs = songResult?.songs ?? []
-            artists = artistResult?.artists ?? []
-            albums = albumResult?.albums ?? []
-            playlists = playlistResult?.playlists ?? []
-            if songResult == nil || artistResult == nil || albumResult == nil || playlistResult == nil {
+            if anyLaneFailed {
                 loadedTabs.remove(tab)
                 failedTabs.insert(tab)
             } else {
@@ -354,6 +384,14 @@ struct SearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task(id: model.tab) {
+            await model.load(tab: model.tab)
+        }
+        .task(id: MusicProviderContext.shared.authenticationKey) {
+            // Provider switched: re-run the same query on the new
+            // platform instead of leaving the old platform's results
+            // on screen. (The hot-words task below only lives in the
+            // empty-search tree, so it cannot do this.)
+            model.reloadForProviderChange()
             await model.load(tab: model.tab)
         }
     }

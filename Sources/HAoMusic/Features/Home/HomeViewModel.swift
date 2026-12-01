@@ -66,6 +66,10 @@ final class HomeViewModel: ObservableObject {
     /// The last recents failure, for the retry row; nil unless the latest
     /// load failed with nothing on screen.
     @Published var recentsErrorMessage: String?
+    /// When the last 最近播放 network refresh was issued. Track changes
+    /// only prepend locally (see notePlayed); the network refresh runs
+    /// at most once every 60 seconds (see loadRecents).
+    private var lastRecentsRefresh: Date?
 
     /// Home order: 飙升榜, 热歌榜, 新歌榜 first, the rest in API order.
     static let homeToplistLeadingIDs = [19_723_756, 3_778_678, 3_779_629]
@@ -236,12 +240,20 @@ final class HomeViewModel: ObservableObject {
             recentsLoading = false
             recentsFailed = false
             recentsErrorMessage = nil
+            lastRecentsRefresh = nil
             loadedAt = nil
             state = .idle
         } else if !force, case .loaded = state, let loadedAt, Date().timeIntervalSince(loadedAt) < 1800 {
             // Same account, fresh page: charts stay, but a fresh login may
             // have unlocked daily picks the guest load skipped.
-            for chart in toplists.prefix(3) { await loadToplistTracks(id: chart.id) }
+            // The three leading charts refresh in parallel (each still
+            // honours its own 30-minute TTL inside loadToplistTracks, so
+            // most revisits return immediately with no request at all).
+            await withTaskGroup(of: Void.self) { group in
+                for chart in toplists.prefix(3) {
+                    group.addTask { await self.loadToplistTracks(id: chart.id) }
+                }
+            }
             if loggedIn, MusicProviderContext.shared.current != .netease {
                 let key = AccountStore.shared.offlineScope
                 if dailySongs.isEmpty || dailyAccount != key {
@@ -330,6 +342,7 @@ final class HomeViewModel: ObservableObject {
         recentPlays = []
         recentsFailed = false
         recentsErrorMessage = nil
+        lastRecentsRefresh = nil
         refreshNonce &+= 1
         await load(loggedIn: loggedIn, force: true)
     }
@@ -376,13 +389,30 @@ final class HomeViewModel: ObservableObject {
         await loadToplistTracks(id: id, force: true)
     }
 
+    /// A track just started playing: put it at the head of the shelf from
+    /// local data, no network. Same guards as loadRecents (signed out or
+    /// QQ clears the shelf instead of showing a row), so the shelf never
+    /// gains a row the network load would immediately remove.
+    func notePlayed(track: Track) {
+        guard AccountStore.shared.hasAuthCookie,
+              MusicProviderContext.shared.current != .qq else { return }
+        recentPlays.removeAll { $0.song.id == track.id }
+        recentPlays.insert(RecentPlay(song: track, playedAt: Date()), at: 0)
+        if recentPlays.count > 12 { recentPlays = Array(recentPlays.prefix(12)) }
+    }
+
     /// 最近播放 for the home shelf, first 12. Data comes from
     /// `MusicAPI.recentSongs()`, which already dispatches per platform —
     /// no request is written here. Signed out or QQ clears the shelf
     /// instead of showing an empty one (same as IOSMainWindow /
     /// RecentsView). A failed refresh keeps rows already on screen; the
     /// error state only shows when there is nothing to show.
-    func loadRecents() async {
+    ///
+    /// Throttled: a network refresh runs at most once every 60 seconds.
+    /// Track changes update the shelf locally via notePlayed, so the
+    /// throttle never leaves the shelf stale — it only skips the
+    /// round-trip. `force` is for the explicit retry row.
+    func loadRecents(force: Bool = false) async {
         guard AccountStore.shared.hasAuthCookie else {
             recentPlays = []
             recentsFailed = false
@@ -396,10 +426,12 @@ final class HomeViewModel: ObservableObject {
             return
         }
         guard !recentsLoading else { return }
+        if !force, let last = lastRecentsRefresh, Date().timeIntervalSince(last) < 60 { return }
         let binding = MusicProviderContext.shared.authenticationKey
         recentsLoading = true
         recentsFailed = false
         recentsErrorMessage = nil
+        lastRecentsRefresh = Date()
         defer { recentsLoading = false }
         do {
             let plays = try await MusicAPI.recentSongs()

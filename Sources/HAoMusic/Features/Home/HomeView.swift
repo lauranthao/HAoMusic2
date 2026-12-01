@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Whether the tab hosting HomeView is currently selected. Set by
+/// IOSMainWindow's pre-iOS 26 tab interface (where every tab stays in the
+/// hierarchy and opacity alone hides it); the default is true, so the
+/// iOS 26 TabView — which only mounts the selected tab — and macOS are
+/// unaffected. HomeView uses it to skip the 最近播放 network refresh
+/// while the page is hidden behind another tab.
+struct HomeTabSelectedEnvironmentKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var isSelectedTab: Bool {
+        get { self[HomeTabSelectedEnvironmentKey.self] }
+        set { self[HomeTabSelectedEnvironmentKey.self] = newValue }
+    }
+}
+
 /// Measured width of the 新碟上架 shelf, reported by its background
 /// GeometryReader so the two-row height can be sized from the fitted card
 /// size (see HomeView.loadedBody).
@@ -18,6 +35,7 @@ private struct SongShelfWidthKey: PreferenceKey {
 struct HomeView: View {
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
+    @Environment(\.isSelectedTab) private var isSelectedTab
     @Environment(\.openDestination) private var openDestination
     @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @StateObject private var model = HomeViewModel.shared
@@ -93,10 +111,22 @@ struct HomeView: View {
                 }
                 await model.loadRecents()
             }
-            // A play or a cut refreshes 最近播放 in place, the same as
-            // RecentsView (LibraryPages.swift): the shelf stays current
-            // while the user is on the page, not only on reopen.
-            .onReceive(player.$currentTrack) { _ in
+            // A play or a cut updates 最近播放 in place, the same as
+            // RecentsView (LibraryPages.swift): the new track goes to the
+            // head of the shelf from local data at once, and the network
+            // refresh only runs while this tab is selected and at most
+            // once every 60 seconds (HomeViewModel.loadRecents) — an
+            // auto-advance no longer costs one round-trip per song.
+            .onReceive(player.$currentTrack) { track in
+                if let track { model.notePlayed(track: track) }
+                guard isSelectedTab else { return }
+                Task { await model.loadRecents() }
+            }
+            .onChange(of: isSelectedTab) { selected in
+                // Returning to the tab refreshes the shelf if the 60-second
+                // throttle has expired; the local rows stay on screen
+                // meanwhile, so this never flashes.
+                guard selected else { return }
                 Task { await model.loadRecents() }
             }
             .sheet(isPresented: $showingLogin) {
@@ -352,7 +382,7 @@ struct HomeView: View {
                         SongRowsSkeleton()
                     } else if model.recentsFailed && model.recentPlays.isEmpty {
                         ShelfErrorRow(message: model.recentsErrorMessage ?? String(localized: "网络连接失败")) {
-                            Task { await model.loadRecents() }
+                            Task { await model.loadRecents(force: true) }
                         }
                     } else if !model.recentPlays.isEmpty {
                         songColumnShelf(tracks: model.recentPlays.map(\.song), rowsPerColumn: 3)

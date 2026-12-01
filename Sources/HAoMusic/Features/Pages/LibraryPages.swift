@@ -21,6 +21,10 @@ struct RecentsView: View {
     @State private var loadedMode: Mode?
     @State private var isLoading = true
     @State private var loadError: String?
+    /// When the current tab's last network load succeeded. Track changes
+    /// only prepend locally (see notePlayedLocally); the network load
+    /// runs at most once every 60 seconds per tab.
+    @State private var lastLoadedAt: Date?
 
     @EnvironmentObject private var account: AccountStore
     private let player = PlayerService.shared
@@ -52,7 +56,7 @@ struct RecentsView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else if let loadError, records.isEmpty {
-                    ErrorStateView(message: loadError) { Task { await load() } }
+                    ErrorStateView(message: loadError) { Task { await load(force: true) } }
                         .frame(minHeight: 300)
                 } else if records.isEmpty {
                     EmptyStateView(icon: "clock", title: "暂无播放记录")
@@ -70,13 +74,25 @@ struct RecentsView: View {
         .task(id: "\(account.provider.rawValue)-\(mode)") {
             await load()
         }
-        // A play or a cut refreshes the list in place: the page stays
-        // current while the user is on it, not only on reopen. load()
-        // only shows the spinner when there are no rows yet, so a refresh
-        // with rows on screen never flashes.
-        .onReceive(player.$currentTrack) { _ in
+        // A play or a cut refreshes the list in place: the new track goes
+        // to the head of the list from local data at once, and the network
+        // load only runs at most once every 60 seconds (load()'s throttle)
+        // — an auto-advance no longer costs one round-trip per song.
+        .onReceive(player.$currentTrack) { track in
+            if let track { notePlayedLocally(track) }
             Task { await load() }
         }
+    }
+
+    /// A track just started playing: put it at the head of the 最近播放
+    /// list from local data, no network. Ranking tabs are untouched —
+    /// play counts only move on the next throttled load. QQ has no
+    /// 最近播放 endpoint, so nothing is prepended there.
+    private func notePlayedLocally(_ track: Track) {
+        guard mode == .recent, MusicProviderContext.shared.current != .qq else { return }
+        records.removeAll { $0.song.id == track.id }
+        records.insert(Record(song: track, detail: Self.relativeTime(Date())), at: 0)
+        loadedMode = .recent
     }
 
     @ViewBuilder
@@ -106,7 +122,7 @@ struct RecentsView: View {
         }
     }
 
-    private func load() async {
+    private func load(force: Bool = false) async {
         // Switching tabs shows the spinner instead of the other tab's rows.
         let requested = mode
         let provider = MusicProviderContext.shared.current
@@ -124,6 +140,16 @@ struct RecentsView: View {
             isLoading = false
             return
         }
+        // Throttle: the same tab's network load runs at most once every
+        // 60 seconds — track changes already prepend locally, so the
+        // throttle never leaves the list stale. A tab switch
+        // (loadedMode != requested) always loads, and the explicit retry
+        // passes force: true.
+        if !force, loadedMode == requested, let last = lastLoadedAt,
+           Date().timeIntervalSince(last) < 60 {
+            isLoading = false
+            return
+        }
         if provider == .qq && requested != .recent {
             if loadedMode != requested {
                 records = []
@@ -137,6 +163,7 @@ struct RecentsView: View {
                 guard !Task.isCancelled, requested == mode else { return }
                 records = loaded
                 loadedMode = requested
+                lastLoadedAt = Date()
                 isLoading = false
             } catch {
                 guard !Task.isCancelled, requested == mode else { return }
@@ -174,6 +201,7 @@ struct RecentsView: View {
             guard !Task.isCancelled, requested == mode else { return }
             records = loaded
             loadedMode = requested
+            lastLoadedAt = Date()
             isLoading = false
         } catch {
             guard !Task.isCancelled, requested == mode else { return }

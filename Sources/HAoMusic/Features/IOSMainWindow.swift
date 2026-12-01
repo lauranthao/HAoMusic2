@@ -24,6 +24,14 @@ public struct IOSMainWindow: View {
 
     @State private var selectedTab: IOSTab = .home
 
+    /// Tabs that have been mounted at least once. On iOS 26 and below the
+    /// custom tab interface used to mount all five pages at launch, so
+    /// every page's `.task` fired its network loads at once. A tab is
+    /// only built the first time it is selected; after that it stays
+    /// mounted, so its state (scroll position, loaded content) survives
+    /// tab switches exactly as before.
+    @State private var mountedTabs: Set<IOSTab> = [.home]
+
     /// Returning from the lock screen every few minutes must not rescan
 
     /// every download and playlist each time.
@@ -72,8 +80,18 @@ public struct IOSMainWindow: View {
                 // playlists a second time within seconds.
                 lastForegroundRefresh = Date()
                 wallpaperLoader.refresh()
-                await DownloadManager.shared.start()
-                await account.bootstrap()
+                // start() and bootstrap() run in parallel: neither depends
+                // on the other (bootstrap never touches the download
+                // restore; start() is re-entrant through its restoration
+                // guard), and the old serial order only lengthened the
+                // time until 首页 / 我的 data was ready — the first frame
+                // was never blocked by either. Both are @MainActor, so
+                // the overlap happens at their I/O suspension points
+                // (disk restore vs cookie / profile / library fetches).
+                async let downloadStart: Void = DownloadManager.shared.start()
+                async let accountBootstrap: Void = account.bootstrap()
+                await downloadStart
+                await accountBootstrap
                 if acceptedDisclaimer < Disclaimer.version {
                     showDisclaimerGate = true
                 }
@@ -333,11 +351,30 @@ public struct IOSMainWindow: View {
     private var customTabInterface: some View {
         ZStack(alignment: .bottom) {
             ZStack {
-                page(.home) { tabStack(.home) { HomeView() } }
-                page(.explore) { tabStack(.explore) { ExploreView() } }
-                page(.fm) { tabStack(.fm) { FMView() } }
-                page(.search) { tabStack(.search) { SearchView(query: "") } }
-                page(.library) { tabStack(.library) { IOSLibraryView(showLogin: $showLogin) } }
+                // Lazy mount: only the selected tab, plus any tab visited
+                // before, is in the hierarchy. A tab's `.task` modifiers
+                // therefore only fire once the user actually opens it —
+                // launch no longer fires Home + Explore + FM + Search +
+                // 我的 loads simultaneously. iOS 26 uses the system
+                // TabView's own lazy loading and is untouched.
+                if mountedTabs.contains(.home) {
+                    page(.home) { tabStack(.home) { HomeView() } }
+                }
+                if mountedTabs.contains(.explore) {
+                    page(.explore) { tabStack(.explore) { ExploreView() } }
+                }
+                if mountedTabs.contains(.fm) {
+                    page(.fm) { tabStack(.fm) { FMView() } }
+                }
+                if mountedTabs.contains(.search) {
+                    page(.search) { tabStack(.search) { SearchView(query: "") } }
+                }
+                if mountedTabs.contains(.library) {
+                    page(.library) { tabStack(.library) { IOSLibraryView(showLogin: $showLogin) } }
+                }
+            }
+            .onChange(of: selectedTab) { tab in
+                mountedTabs.insert(tab)
             }
 
             VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
@@ -447,6 +484,11 @@ public struct IOSMainWindow: View {
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         content()
+            // Tells the page whether its tab is selected: opacity-0 pages
+            // stay mounted, so onAppear/onDisappear cannot tell HomeView
+            // the tab is hidden — it uses this to skip the 最近播放
+            // network refresh while behind another tab.
+            .environment(\.isSelectedTab, selectedTab == tab)
             .opacity(selectedTab == tab ? 1 : 0)
             .allowsHitTesting(selectedTab == tab)
             .zIndex(selectedTab == tab ? 1 : 0)
