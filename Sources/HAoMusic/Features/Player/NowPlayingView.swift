@@ -32,6 +32,16 @@ struct NowPlayingView: View {
     @State private var followedIndex: Int?
     @State private var isUserScrolling = false
     @State private var showLyricsOnMobile = false
+    /// While the full-screen lyrics page is up, the playback controls start
+    /// hidden so the lyrics run to the bottom edge; tapping blank lyrics
+    /// calls them back (the tap-to-toggle interface). Reset on every lyrics
+    /// enter/exit so the next entry starts hidden.
+    @State private var lyricsControlsRevealed = false
+    /// The playback controls are hidden only while the lyrics page is up and
+    /// the user has not called them back with a blank tap.
+    private var lyricsControlsHidden: Bool {
+        showLyricsOnMobile && !lyricsControlsRevealed
+    }
     @State private var showQueueOnMobile = false
     /// Lyrics or comments in the regular page's right column (macOS, iPad).
     @State private var regularColumnPage = RegularColumnPage.lyrics
@@ -199,6 +209,9 @@ struct NowPlayingView: View {
             }
         }
         .onChange(of: showLyricsOnMobile) { _ in
+            // Entering or leaving lyrics resets the in-lyrics controls
+            // toggle, so the controls always start hidden on entry.
+            lyricsControlsRevealed = false
             Task { @MainActor in LyricBlurGate.shared.beginTransition() }
         }
         .onChange(of: player.showNowPlaying) { _ in
@@ -826,13 +839,18 @@ struct NowPlayingView: View {
         #if os(iOS)
         // Full-screen lyrics: the classic page is three layers. The lyrics
         // page stays mounted behind the artwork — its text hosts are never
-        // rebuilt across the transition, so the first frames don't stall —
-        // and the controls stay in place at the bottom in both states.
-        // Tapping the cover, the mini lyrics or the lyrics button opens the
-        // lyrics page with the staged motion below; the animation lives on
-        // the `showLyricsOnMobile` value, so the toggles set it plainly,
+        // rebuilt across the transition, so the first frames don't stall.
+        // While the lyrics page is up, the scrubber and transport collapse
+        // (fade + slide down) so the lyrics run to the bottom edge;
+        // tapping blank lyrics calls them back. Tapping the cover, the
+        // mini lyrics or the lyrics button opens the lyrics page with the
+        // staged motion below; the animation lives on the
+        // `showLyricsOnMobile` value, so the toggles set it plainly,
         // with no `withAnimation` wrapper that would override the staging.
-        return VStack(spacing: Theme.Spacing.component) {
+        // The outer spacing is 0 and the 16pt above the scrubber lives on
+        // the controls block itself, so collapsing it to zero height hands
+        // the whole column to the lyrics instead of leaving a gap.
+        return VStack(spacing: 0) {
             ZStack {
                 classicLyricsLayer()
                     .allowsHitTesting(showLyricsOnMobile)
@@ -858,7 +876,19 @@ struct NowPlayingView: View {
                 NowPlayingScrubber()
                 controls()
             }
+            .padding(.top, Theme.Spacing.component)
             .padding(.bottom, Theme.Spacing.component)
+            .frame(height: lyricsControlsHidden ? 0 : nil, alignment: .bottom)
+            .clipped()
+            .opacity(lyricsControlsHidden ? 0 : 1)
+            .offset(y: lyricsControlsHidden ? 24 : 0)
+            .animation(
+                stagedMotion(duration: lyricsControlsHidden ? 0.24 : 0.22,
+                             delay: lyricsControlsHidden ? 0 : 0.07),
+                value: lyricsControlsHidden
+            )
+            .allowsHitTesting(!lyricsControlsHidden)
+            .accessibilityHidden(lyricsControlsHidden)
         }
         .padding(.horizontal, Theme.Spacing.component)
         #else
@@ -905,9 +935,10 @@ struct NowPlayingView: View {
     /// The full-screen lyrics page: a compact title row up top, the lyrics
     /// list in the middle. Pre-mounted (its rows sit at opacity 0 while
     /// closed) so the lyrics viewport is never rebuilt across the
-    /// transition. The scrubber and transport stay in the controls row
-    /// below this layer, so lyrics never slide under them and the page
-    /// never traps the user without playback controls.
+    /// transition. The scrubber and transport collapse while this page is
+    /// up, so the lyrics run to the bottom edge; tapping blank lyrics
+    /// calls them back, and the title-row cover or the top lyrics button
+    /// leaves the page — the user is never trapped without controls.
     private func classicLyricsLayer() -> some View {
         VStack(spacing: Theme.Spacing.component) {
             // 44pt of header clearance, plus 20pt so the title row's
@@ -940,7 +971,10 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        showLyricsOnMobile = false
+                        // Blank lyrics call the hidden controls back (tap
+                        // to toggle); leaving the page is the title-row
+                        // cover or the top lyrics button.
+                        lyricsControlsRevealed.toggle()
                     }
                 }
                 .scaleEffect(!showLyricsOnMobile && !reduceMotion ? 0.90 : 1)
@@ -1026,6 +1060,12 @@ struct NowPlayingView: View {
                     NowPlayingLyricsPager(isShown: showLyricsOnMobile, horizontalInset: 32) {
                         IOSImmersiveLyricsColumn()
                     }
+                        // Blank lyrics call the hidden controls back (tap
+                        // to toggle); row taps still seek. Leaving the
+                        // page is the header cover or the lyrics toggle
+                        // in the controls row.
+                        .contentShape(Rectangle())
+                        .onTapGesture { lyricsControlsRevealed.toggle() }
                         .opacity(showLyricsOnMobile ? 1 : 0)
                         .scaleEffect(showLyricsOnMobile || reduceMotion ? 1 : 0.9)
                         .allowsHitTesting(showLyricsOnMobile)
@@ -1034,7 +1074,23 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            // While the lyrics page is up, the controls collapse (fade +
+            // slide down) so the lyrics run to the bottom edge; a blank
+            // tap on the lyrics calls them back. Applied here, not inside
+            // `immersiveControls` — the vinyl layout shares that block
+            // and its lyrics state keeps its controls.
             immersiveControls
+                .frame(height: lyricsControlsHidden ? 0 : nil, alignment: .bottom)
+                .clipped()
+                .opacity(lyricsControlsHidden ? 0 : 1)
+                .offset(y: lyricsControlsHidden ? 24 : 0)
+                .animation(
+                    stagedMotion(duration: lyricsControlsHidden ? 0.24 : 0.22,
+                                 delay: lyricsControlsHidden ? 0 : 0.07),
+                    value: lyricsControlsHidden
+                )
+                .allowsHitTesting(!lyricsControlsHidden)
+                .accessibilityHidden(lyricsControlsHidden)
         }
         .padding(.horizontal, Theme.Spacing.component)
         .overlayPreferenceValue(ImmersiveArtworkFramePreferenceKey.self) { frames in
