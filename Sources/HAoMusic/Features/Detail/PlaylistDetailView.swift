@@ -1,14 +1,5 @@
 import SwiftUI
 
-/// Detail-page section gap (W4 visual leg): 28pt between sections on
-/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
-/// (34pt). The shared token must not move.
-#if os(iOS)
-private let detailSectionSpacing: CGFloat = 28
-#else
-private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-#endif
-
 struct PlaylistDetailView: View {
     let playlistID: Int
     var isLikedList = false
@@ -57,7 +48,7 @@ struct PlaylistDetailView: View {
     private var isSearching: Bool { TrackSearch.query(model.filter) != nil }
 
     var body: some View {
-        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: detailSectionSpacing) {
+        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: Theme.Layout.sectionSpacing) {
             headerContent
         } rows: { layout in
             trackList(model.filteredTracks, layout: layout)
@@ -65,7 +56,7 @@ struct PlaylistDetailView: View {
         } footer: {
             // Same bottom breathing as the home page: a section gap
             // above the clearance spacer, contentInset − 8 below it.
-            VStack(spacing: detailSectionSpacing) {
+            VStack(spacing: Theme.Layout.sectionSpacing) {
                 if let detail = model.detail {
                     playlistStatus(detail)
                 }
@@ -188,7 +179,7 @@ struct PlaylistDetailView: View {
             Text("已载入 \(model.tracks.count)/\(detail.trackCount) 首")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
+                .padding(.horizontal, Theme.Layout.contentInset)
         }
     }
 

@@ -124,6 +124,55 @@ struct ChipButtonStyle: ButtonStyle {
     }
 }
 
+/// Filter chips, enlarged opt-in variant (round 3): 15pt label +
+/// 8pt vertical padding keeps the chip ~36pt tall. Home region chips
+/// and Explore category chips use this; the shared ChipButtonStyle
+/// default (12pt) stays untouched everywhere else.
+struct LargeChipButtonStyle: ButtonStyle {
+    var isSelected: Bool
+
+    #if os(macOS)
+    @State private var isHovering = false
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        #if os(macOS)
+        configuration.label
+            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+            .padding(.horizontal, Theme.Spacing.control)
+            .padding(.vertical, 8)
+            .background(
+                Capsule().fill(
+                    isSelected
+                        ? AnyShapeStyle(Theme.accent)
+                        : AnyShapeStyle(.primary.opacity(isHovering ? 0.1 : 0.06))
+                )
+            )
+            .foregroundStyle(isSelected ? .white : .primary)
+            .scaleEffect(configuration.isPressed ? 0.95 : (isHovering ? 1.03 : 1.0))
+            .animation(AppAnimation.spring, value: configuration.isPressed)
+            .animation(AppAnimation.spring, value: isHovering)
+            .onHover { isHovering = $0 }
+        #else
+        configuration.label
+            // Same ~36pt chip height as the macOS branch (see note above).
+            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+            .padding(.horizontal, Theme.Spacing.control)
+            .padding(.vertical, 8)
+            .background(
+                Capsule().fill(
+                    isSelected
+                        ? AnyShapeStyle(Theme.accent)
+                        : AnyShapeStyle(.primary.opacity(0.06))
+                )
+            )
+            .foregroundStyle(isSelected ? .white : .primary)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
+            .animation(AppAnimation.spring, value: configuration.isPressed)
+        #endif
+    }
+}
+
 extension ButtonStyle where Self == InteractiveCardStyle {
     static var interactiveCard: InteractiveCardStyle { InteractiveCardStyle() }
 }
@@ -138,4 +187,8 @@ extension ButtonStyle where Self == PressableButtonStyle {
 
 extension ButtonStyle where Self == ChipButtonStyle {
     static func chip(isSelected: Bool) -> ChipButtonStyle { ChipButtonStyle(isSelected: isSelected) }
+}
+
+extension ButtonStyle where Self == LargeChipButtonStyle {
+    static func largeChip(isSelected: Bool) -> LargeChipButtonStyle { LargeChipButtonStyle(isSelected: isSelected) }
 }

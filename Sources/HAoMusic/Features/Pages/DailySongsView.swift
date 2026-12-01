@@ -42,6 +42,7 @@ struct DailySongsView: View {
             .padding(.horizontal, Theme.Layout.contentInset - 10)
         } footer: {
             PlayerClearanceSpacer()
+                .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("每日推荐")
         // Plain background: cover bleed lives only behind the player and

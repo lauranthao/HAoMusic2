@@ -6,6 +6,9 @@ struct LyricsPanel: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ObservedObject private var blurGate = LyricBlurGate.shared
 
     @State private var activeIndex: Int?
     @State private var isUserScrolling = false
@@ -59,7 +62,8 @@ struct LyricsPanel: View {
                         LazyVStack(alignment: .leading, spacing: 18) {
                             Color.clear.frame(height: geo.size.height / 2)
                             ForEach(lyrics.lines) { line in
-                                lyricLine(line, isActive: line.id == activeIndex)
+                                lyricLine(line, isActive: line.id == activeIndex,
+                                          distance: activeIndex.map { line.id - $0 })
                                     .id(line.id)
                             }
                             Color.clear.frame(height: geo.size.height / 2)
@@ -117,39 +121,53 @@ struct LyricsPanel: View {
         }
     }
 
-    private func lyricLine(_ line: LyricLine, isActive: Bool) -> some View {
-        Button {
+    private func lyricLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
+        let visualDistance = LyricRowTreatment.clampedDistance(distance)
+        let rowBlur = LyricRowTreatment.blur(
+            distance: visualDistance, isBrowsing: isUserScrolling, reduceMotion: reduceMotion,
+            increasedContrast: contrast == .increased, gateSuppressed: blurGate.suppressed
+        )
+        let rowOpacity = LyricRowTreatment.opacity(
+            distance: visualDistance, isActive: isActive, isBrowsing: isUserScrolling,
+            increasedContrast: contrast == .increased
+        )
+        return Button {
             player.seek(to: line.time)
         } label: {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
                         .font(.system(size: isActive ? 12 : 11))
-                        .foregroundStyle(isActive ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                        .foregroundStyle(.secondary)
                 }
                 LyricText(
                     line: line,
                     size: isActive ? 16 : 14,
                     weight: isActive ? .bold : .medium,
                     // Core Text needs a resolved colour, so the hierarchical
-                    // styles the other rows use are spelled out here.
-                    color: isActive ? .primary : .secondary
+                    // styles the other rows use are spelled out here. The row
+                    // opacity below is the only dimming — the text itself
+                    // renders at full strength.
+                    color: .primary
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
                         .font(.system(size: isActive ? 12 : 11))
-                        .foregroundStyle(isActive ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                        .foregroundStyle(.secondary)
                 }
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(isActive ? 1 : 0.75)
-            .blur(radius: isActive || isUserScrolling ? 0 : 0.4)
+            .opacity(rowOpacity)
+            .scaleEffect(LyricRowTreatment.scale(isActive: isActive, isBrowsing: isUserScrolling), anchor: .leading)
+            .shadow(color: .white.opacity(isActive ? 0.14 : 0), radius: isActive ? 12 : 0)
+            .animation(reduceMotion ? nil : AppAnimation.spring, value: rowOpacity)
+            .blur(radius: rowBlur)
+            .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: rowBlur)
         }
         .buttonStyle(.plain)
-        .animation(AppAnimation.spring, value: isActive)
-        .animation(AppAnimation.quick, value: isUserScrolling)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isUserScrolling)
     }
 }
 

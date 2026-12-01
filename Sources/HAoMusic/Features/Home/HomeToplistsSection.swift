@@ -212,13 +212,23 @@ struct TrendingSongsView: View {
     let tracks: [Track]
 
     var body: some View {
-        TrackListScrollView(trackIDs: tracks.map(\.id)) {
+        // Head/tail split (W2-③): the scroll view's single `spacing`
+        // drives both the top gap and the rows→footer gap, so the two
+        // standard values are composed here instead of sharing one
+        // number — top is `pageTopPadding` (4pt iOS / 16pt macOS) via
+        // `spacing`, and the rows→clearance gap reaches the 28pt section
+        // spacing with the footer's top padding (28 − pageTopPadding);
+        // 16pt sits below the spacer, the bottom breathing every
+        // browsing page uses.
+        TrackListScrollView(trackIDs: tracks.map(\.id), spacing: Theme.Layout.pageTopPadding) {
             EmptyView()
         } rows: { layout in
             TrackListView(tracks: tracks, source: .none, layout: layout)
                 .padding(.horizontal, Theme.Layout.contentInset - 10)
         } footer: {
             PlayerClearanceSpacer()
+                .padding(.top, 28 - Theme.Layout.pageTopPadding)
+                .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("近期热播")
         // Plain background: cover bleed lives only behind the player and

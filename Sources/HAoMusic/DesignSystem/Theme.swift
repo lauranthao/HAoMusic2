@@ -46,14 +46,14 @@ enum Theme {
     enum Typography {
         #if os(iOS)
         static let pageTitle: Font = .largeTitle.bold()
-        static let sectionTitle: Font = .title2.weight(.semibold)
+        static let sectionTitle: Font = .title2.bold()
         static let detailTitle: Font = .title2.bold()
-        /// Detail-header hero title (28pt): playlist / album / artist
+        /// Detail-header hero title (22pt): playlist / album / artist
         /// headers only. `detailTitle` stays 22pt — it is shared with
         /// the 我的 profile nickname and the FM song title, which must
         /// not grow with the header. Never `.largeTitle` (34pt): it
         /// would collide with the navigation large title.
-        static let detailHeroTitle: Font = .title.bold()
+        static let detailHeroTitle: Font = .title2.bold()
         static let cardTitle: Font = .headline
         static let body: Font = .body
         static let trackTitle: Font = .body.weight(.medium)
@@ -62,11 +62,11 @@ enum Theme {
         static let badge: Font = .caption2.weight(.medium)
         #else
         static let pageTitle: Font = .system(size: 28, weight: .bold)
-        static let sectionTitle: Font = .system(size: 22, weight: .semibold)
+        static let sectionTitle: Font = .system(size: 22, weight: .bold)
         static let detailTitle: Font = .system(size: 22, weight: .bold)
-        /// Detail-header hero title, 28pt — see the iOS branch note:
+        /// Detail-header hero title, 22pt — see the iOS branch note:
         /// headers only, `detailTitle` stays 22pt.
-        static let detailHeroTitle: Font = .system(size: 28, weight: .bold)
+        static let detailHeroTitle: Font = .system(size: 22, weight: .bold)
         static let cardTitle: Font = .system(size: 15, weight: .semibold)
         static let body: Font = .system(size: 13)
         static let trackTitle: Font = .system(size: 13, weight: .medium)
@@ -154,10 +154,9 @@ enum Theme {
         static let emptyStateInset: CGFloat = 40
 
         /// Vertical gap between the sections of a browsing page, and between a
-        /// section header and its cards. iOS shows one column on a short
-        /// screen, so its sections sit tighter than the desktop ones.
+        /// section header and its cards. iOS 28pt; macOS 34pt.
         #if os(iOS)
-        static let sectionSpacing: CGFloat = 20
+        static let sectionSpacing: CGFloat = 28
         static let sectionHeaderSpacing: CGFloat = 10
         #else
         static let sectionSpacing: CGFloat = 34

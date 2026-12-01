@@ -70,7 +70,7 @@ struct CoverCardBody: View {
     var playCount: Int = 0
     var size: CGFloat = Theme.Layout.cardSize
     var titleLineLimit = 2
-    /// Home shelves pass `Theme.Typography.homeCardTitle` (20pt); every
+    /// Home shelves pass `Theme.Typography.homeCardTitle` (17pt); every
     /// other caller keeps the 17pt default.
     var titleFont: Font = Theme.Typography.cardTitle
     var onPlay: (() -> Void)?

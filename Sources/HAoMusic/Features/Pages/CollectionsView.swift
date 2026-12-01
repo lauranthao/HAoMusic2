@@ -23,7 +23,7 @@ struct CollectionsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 Picker("", selection: $tab) {
                     ForEach(CollectionTab.allCases) { tab in
                         Text(LocalizedStringKey(tab.rawValue)).tag(tab)
@@ -80,7 +80,7 @@ struct CollectionsView: View {
                                                 .clipShape(Circle())
                                                 .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                                             Text(artist.name)
-                                                .font(Theme.Typography.caption.weight(.medium))
+                                                .font(Theme.Typography.secondary.weight(.medium))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                         }
@@ -96,6 +96,7 @@ struct CollectionsView: View {
                     }
                 }
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
         .navigationTitle("我的收藏")

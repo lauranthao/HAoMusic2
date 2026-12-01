@@ -31,21 +31,21 @@ struct HomeView: View {
     /// column (see songColumnShelf). Same fallback.
     @State private var songShelfWidth: CGFloat = 0
 
-    /// Home-only enlarged metrics (W1 visual leg): 28pt section titles
-    /// and 20pt cover titles need a little more room than the shared
-    /// Theme tokens reserve, and sections sit further apart. macOS
-    /// already uses the larger spacing / row values, so only iOS moves.
+    /// Home-only metrics: cover rows match the shared Theme tokens
+    /// (218pt iOS / 226pt macOS) now that card titles are back to 17pt —
+    /// the 224/232pt rows were sized for the old 20pt titles. Section
+    /// spacing comes from the shared `Theme.Layout.sectionSpacing`
+    /// (28pt iOS / 34pt macOS).
     #if os(iOS)
-    private static let homeSectionSpacing: CGFloat = 28
-    private static let homeCoverShelfHeight: CGFloat = 224
+    private static let homeCoverShelfHeight: CGFloat = 218
     private static let homeArtistShelfHeight: CGFloat = 190
     #else
-    private static let homeSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-    private static let homeCoverShelfHeight: CGFloat = 232
+    private static let homeCoverShelfHeight: CGFloat = 226
     private static let homeArtistShelfHeight: CGFloat = Theme.Layout.artistShelfHeight
     #endif
-    /// Text under a home cover card: 20pt title + 13pt subtitle + gaps.
-    private static let homeCoverCardTextHeight: CGFloat = 64
+    /// Text under a home cover card: 17pt title + 13pt subtitle + gaps
+    /// (mirrors Theme.Layout.coverCardTextHeight).
+    private static let homeCoverCardTextHeight: CGFloat = 58
 
     var body: some View {
         if account.provider == .qishui {
@@ -79,6 +79,13 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("推荐")
+            // Large title sits ~4pt left of the 24pt content edge
+            // (measured 21.3pt vs 24pt) and duplicates the 34pt greeting
+            // below it: inline, so the greeting is the page title and
+            // the top bar still shows "推荐" once scrolled.
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .task(id: "\(account.sessionRevision)-\(account.isLoggedIn)") {
                 await model.load(loggedIn: account.isLoggedIn)
                 if account.provider != .netease {
@@ -106,7 +113,7 @@ struct HomeView: View {
         // the VStack's own contentInset padding), the feature-card row
         // plus one shelf per loaded section (recommend / radar /
         // toplists / recents / new albums / artists).
-        VStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
+        VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             // Greeting placeholder: avatar circle + two text lines, the
             // same shape as HomeGreetingHeader.
             HStack(spacing: Theme.Spacing.component) {
@@ -135,14 +142,14 @@ struct HomeView: View {
                     }
                 }
             }
-            // Title bar matches the real 28pt section-title line (≈ 34),
+            // Title bar matches the real 22pt section-title line (≈ 28),
             // so the shelf does not jump when its content lands.
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
         }
         .padding(.top, Theme.Layout.pageTopPadding)
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -151,7 +158,7 @@ struct HomeView: View {
     }
 
     private var loadedBody: some View {
-        LazyVStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
+        LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             let isNetease = account.provider == .netease
             greetingHeader
             featuredSection
@@ -520,7 +527,7 @@ struct HomeView: View {
                         } label: {
                             Text(area.title)
                         }
-                        .buttonStyle(.chip(isSelected: model.regionalArea == area))
+                        .buttonStyle(.largeChip(isSelected: model.regionalArea == area))
                     }
                     Spacer().frame(width: Theme.Layout.contentInset - 8)
                 }

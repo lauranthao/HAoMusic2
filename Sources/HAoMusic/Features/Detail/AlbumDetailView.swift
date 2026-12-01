@@ -1,22 +1,11 @@
 import SwiftUI
 
-/// Detail-page section gap (W4 visual leg): 28pt between sections on
-/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
-/// (34pt). The shared token must not move.
+/// Cover-shelf row for 17pt card titles, matching the home shelves
+/// (218pt iOS / 226pt macOS).
 #if os(iOS)
-private let detailSectionSpacing: CGFloat = 28
+private let detailCoverShelfHeight: CGFloat = 218
 #else
-private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-#endif
-
-/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
-/// shelves use (`homeCoverShelfHeight`); the shared
-/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
-/// macOS mirrors home (232).
-#if os(iOS)
-private let detailCoverShelfHeight: CGFloat = 224
-#else
-private let detailCoverShelfHeight: CGFloat = 232
+private let detailCoverShelfHeight: CGFloat = 226
 #endif
 
 struct AlbumDetailView: View {
@@ -83,7 +72,7 @@ struct AlbumDetailView: View {
     }
 
     private var onlineContent: some View {
-        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: detailSectionSpacing) {
+        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: Theme.Layout.sectionSpacing) {
             if let album {
                 if isCompact {
                     compactHeader(album)
@@ -117,10 +106,9 @@ struct AlbumDetailView: View {
                           context: album.map { .album(id: albumID, name: $0.name) }, layout: layout)
                 .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
-            // Outer 16pt is the bottom gap (home's contentInset − 8);
-            // inner 28pt is the section gap, like home / Explore.
-            VStack(alignment: .leading, spacing: Theme.Layout.contentInset - 8) {
-                VStack(alignment: .leading, spacing: detailSectionSpacing) {
+            // Both gaps are the 28pt section gap, like home / Explore.
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                     if !isLoading, errorMessage == nil {
                         if tracks.isEmpty {
                             Text("专辑暂无歌曲")

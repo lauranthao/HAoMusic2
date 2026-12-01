@@ -11,14 +11,14 @@ struct HomeDiscoverySections: View {
     let onLogin: () -> Void
     let playPlaylist: (Int) -> Void
 
-    /// Home-size cover shelf (W1): 160pt cards + 20pt titles need 224pt
-    /// rows on iOS; the shared `Theme.Layout.coverShelfHeight` (218) only
-    /// fits 17pt titles. Mirrors HomeView.homeCoverShelfHeight — same
-    /// numbers, kept local because the shared token must not move.
+    /// Home-size cover shelf: 160pt cards + 17pt titles use the shared
+    /// 218pt rows on iOS (the 224pt value was sized for the old 20pt
+    /// titles). Mirrors HomeView.homeCoverShelfHeight — same numbers,
+    /// kept local because the shared token must not move.
     #if os(iOS)
-    private static let homeCoverShelfHeight: CGFloat = 224
+    private static let homeCoverShelfHeight: CGFloat = 218
     #else
-    private static let homeCoverShelfHeight: CGFloat = 232
+    private static let homeCoverShelfHeight: CGFloat = 226
     #endif
 
     var body: some View {
@@ -53,9 +53,9 @@ struct HomeDiscoverySections: View {
                     SongRowsSkeleton()
                 }
             default:
-                // Title bar matches the real 28pt section-title line
-                // (≈ 34), so the shelf does not jump when it lands.
-                SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+                // Title bar matches the real 22pt section-title line
+                // (≈ 28), so the shelf does not jump when it lands.
+                SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
                     .padding(.horizontal, Theme.Layout.contentInset)
             }
         } else {

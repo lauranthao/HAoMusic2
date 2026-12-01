@@ -42,7 +42,7 @@ struct LocalMusicView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 if isSelecting { selectionHeader } else { header }
 
                 searchField
@@ -80,12 +80,15 @@ struct LocalMusicView: View {
 
                 folderHint
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
         .background(Platform.windowBackgroundColor)
         .navigationTitle("本地音乐")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        // No large title: the system large title sits ~4pt left of the
+        // 24pt content edge (same as 首页 "推荐").
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .filePickerHost(filePicker)
         .onAppear { store.refresh() }
@@ -321,7 +324,7 @@ struct LocalMusicView: View {
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
             VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                 Text(name)
-                    .font(Theme.Typography.secondary.weight(.medium))
+                    .font(Theme.Typography.trackTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text("\(count) 首")
@@ -653,7 +656,7 @@ private struct LocalMusicRecentView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("最近播放 \(store.recentlyPlayed.count) 首")
                         .font(Theme.Typography.caption)
@@ -697,6 +700,7 @@ private struct LocalMusicRecentView: View {
                 }
 
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
         .background(Platform.windowBackgroundColor)
@@ -774,7 +778,7 @@ private struct LocalMusicGroupView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("\(tracks.count) 首")
                         .font(Theme.Typography.caption)
@@ -812,6 +816,7 @@ private struct LocalMusicGroupView: View {
                 .padding(.horizontal, Theme.Layout.contentInset - 10)
 
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
         .background(Platform.windowBackgroundColor)

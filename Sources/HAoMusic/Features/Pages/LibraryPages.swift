@@ -26,7 +26,7 @@ struct RecentsView: View {
     private let player = PlayerService.shared
 
     var body: some View {
-        TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact, spacing: Theme.Spacing.section) {
+        TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact, spacing: Theme.Layout.sectionSpacing) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 HStack {
                     Picker("", selection: $mode) {
@@ -64,6 +64,7 @@ struct RecentsView: View {
                 .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
             PlayerClearanceSpacer()
+                .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("最近播放")
         .task(id: "\(account.provider.rawValue)-\(mode)") {
@@ -249,7 +250,7 @@ struct CloudView: View {
 
     private var list: some View {
         let displayed = model.filteredTracks
-        return TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact, spacing: Theme.Spacing.section) {
+        return TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact, spacing: Theme.Layout.sectionSpacing) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 header(matchCount: displayed.count)
             }
@@ -276,6 +277,7 @@ struct CloudView: View {
             VStack(spacing: Theme.Spacing.control) {
                 status
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
     }

@@ -33,7 +33,7 @@ struct SkeletonShelf: View {
     var cardSize: CGFloat? = nil
     /// Row height of the shelf it mirrors (home cover shelves: 224/232).
     var rowHeight: CGFloat = Theme.Layout.coverShelfHeight
-    /// Title-line height of the shelf it mirrors (home 28pt titles: 28).
+    /// Title-line height of the shelf it mirrors (home 22pt titles: 28).
     var titleHeight: CGFloat = 20
 
     var body: some View {
@@ -99,24 +99,24 @@ extension View {
 
 // MARK: - Section header
 
-/// Home-only type sizes (W1 visual leg): 28pt section titles and 20pt
+/// Home-only type sizes (W1 visual leg): 22pt section titles and 17pt
 /// cover-card titles. Kept as Theme tokens so the sizes stay in one
 /// place; the shared defaults (`sectionTitle` 22pt, `cardTitle` 17pt)
 /// are untouched, so Explore / Search / Library / detail pages do not
 /// move. Only home call sites opt in, via `SectionHeader(largeTitle:)`
 /// and `CoverCardBody(titleFont:)`.
 extension Theme.Typography {
-    /// Home section titles: 28pt bold (Apple Music section headers).
-    static let homeSectionTitle: Font = .title.bold()
-    /// Home cover-card titles: 20pt semibold.
-    static let homeCardTitle: Font = .title3.weight(.semibold)
+    /// Home section titles: 22pt bold (Apple Music section headers).
+    static let homeSectionTitle: Font = .title2.bold()
+    /// Home cover-card titles: 17pt semibold.
+    static let homeCardTitle: Font = .headline.weight(.semibold)
 }
 
 struct SectionHeader: View {
     let title: LocalizedStringKey
     var subtitle: String?
     var action: (() -> Void)?
-    /// Home pages use the 28pt bold title; everywhere else keeps the
+    /// Home pages use the 22pt bold title; everywhere else keeps the
     /// 22pt default. Opt-in only — existing call sites pass nothing
     /// and render exactly as before.
     var largeTitle: Bool = false

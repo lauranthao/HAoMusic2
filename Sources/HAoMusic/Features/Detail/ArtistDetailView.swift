@@ -1,22 +1,11 @@
 import SwiftUI
 
-/// Detail-page section gap (W4 visual leg): 28pt between sections on
-/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
-/// (34pt). The shared token must not move.
+/// Cover-shelf row for 17pt card titles, matching the home shelves
+/// (218pt iOS / 226pt macOS).
 #if os(iOS)
-private let detailSectionSpacing: CGFloat = 28
+private let detailCoverShelfHeight: CGFloat = 218
 #else
-private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-#endif
-
-/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
-/// shelves use (`homeCoverShelfHeight`); the shared
-/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
-/// macOS mirrors home (232).
-#if os(iOS)
-private let detailCoverShelfHeight: CGFloat = 224
-#else
-private let detailCoverShelfHeight: CGFloat = 232
+private let detailCoverShelfHeight: CGFloat = 226
 #endif
 
 struct ArtistDetailView: View {
@@ -48,8 +37,8 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
-        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: detailSectionSpacing) {
-            VStack(alignment: .leading, spacing: detailSectionSpacing) {
+        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: Theme.Layout.sectionSpacing) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 if let artist {
                     if isCompact {
                         compactHeader(artist)
@@ -86,10 +75,9 @@ struct ArtistDetailView: View {
                           context: artist.map { .artist(id: artistID, name: $0.name) }, layout: layout)
                 .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
-            // Outer 16pt is the bottom gap (home's contentInset − 8);
-            // inner 28pt is the section gap, like home / Explore.
-            VStack(alignment: .leading, spacing: Theme.Layout.contentInset - 8) {
-                VStack(alignment: .leading, spacing: detailSectionSpacing) {
+            // Both gaps are the 28pt section gap, like home / Explore.
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                     if !albums.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                             SectionHeader(title: "专辑", action: { openDestination(.artistSection(artistID, .albums)) }, largeTitle: true)
@@ -390,7 +378,7 @@ struct ArtistSectionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: detailSectionSpacing) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 if section == .songs {
                     TrackListView(tracks: songs, style: .compact, source: .artist(artistID),
                                   context: artistName.map { .artist(id: artistID, name: $0) })

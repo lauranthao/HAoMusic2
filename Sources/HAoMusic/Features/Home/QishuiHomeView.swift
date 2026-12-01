@@ -14,13 +14,6 @@ struct QishuiHomeView: View {
     @State private var selectedMode: String?
     @State private var showingLogin = false
 
-    /// Home section spacing (W1): 28pt on iOS; macOS keeps the shared
-    /// value. Mirrors HomeView.homeSectionSpacing.
-    #if os(iOS)
-    private static let homeSectionSpacing: CGFloat = 28
-    #else
-    private static let homeSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-    #endif
     /// Listening-mode tile size. (Local constants — no Theme token exists
     /// for tile size, same as HomeToplistsSection.maxChartCardWidth.)
     /// W1 enlarges them with the rest of the home cards: 104×76 → 120×88.
@@ -31,7 +24,7 @@ struct QishuiHomeView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
+            LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 listeningModes
 
                 if !charts.toplists.isEmpty {
@@ -48,6 +41,11 @@ struct QishuiHomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("推荐")
+        // Same large-title mismatch as HomeView (system title ~21pt vs
+        // 24pt content): inline, the "听歌模式" header is the title row.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task(id: account.sessionRevision) {
             await charts.load(loggedIn: account.isLoggedIn)
             await discovery.load(loggedIn: account.isLoggedIn)

@@ -6,10 +6,9 @@ import UIKit
 #if os(iOS)
 // MARK: - iOS Library View
 
-/// 我的-page section gap (W4 visual leg): 28pt between sections, like
-/// home / Explore. The shared `Theme.Layout.sectionSpacing` (20pt on
-/// iOS) must not move.
-private let librarySectionSpacing: CGFloat = 28
+/// 我的-page section gap comes from the shared
+/// `Theme.Layout.sectionSpacing` (28pt iOS / 34pt macOS), like
+/// home / Explore.
 
 /// 我的 page: a large glass profile card on top, then quick-access
 /// tiles, a recent-plays shelf and list-style created playlists.
@@ -38,7 +37,7 @@ struct IOSLibraryView: View {
             // One spacing rule, like home / Explore (W4): 28pt between
             // sections, 10pt between a section header and its content
             // (each header + content pair is wrapped in its own VStack).
-            VStack(alignment: .leading, spacing: librarySectionSpacing) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 if let profile = account.profile {
                     profileCard(profile: profile)
                         .padding(.horizontal, Theme.Layout.contentInset)
@@ -169,6 +168,12 @@ struct IOSLibraryView: View {
             await loadRecents()
         }
         .navigationTitle("我的")
+        #if os(iOS)
+        // No large title: the system large title sits ~4pt left of the
+        // 24pt content edge (same as 首页 "推荐"); the inline title
+        // keeps the whole page on the 24pt line.
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

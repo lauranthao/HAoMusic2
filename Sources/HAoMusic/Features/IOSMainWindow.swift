@@ -132,9 +132,7 @@ public struct IOSMainWindow: View {
             .sheet(isPresented: $showSettings) {
                 // Outside the modifiers above, so hand the sheet the same
                 // environment the rest of the app gets.
-                SettingsSheet(
-                    titleDisplayMode: UIDevice.current.userInterfaceIdiom == .pad ? .inline : .automatic
-                )
+                SettingsSheet()
                 .environmentObject(player)
                 .environmentObject(account)
                 .environmentObject(settings)

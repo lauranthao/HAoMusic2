@@ -1,14 +1,5 @@
 import SwiftUI
 
-/// Explore-only enlarged metrics (W2 visual leg), mirroring HomeView's W1
-/// `homeSectionSpacing`: 28pt section gaps on iOS; macOS keeps the shared
-/// `sectionSpacing` (34pt), which is already larger.
-#if os(iOS)
-private let exploreSectionSpacing: CGFloat = 28
-#else
-private let exploreSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-#endif
-
 /// Toplist card cover, enlarged from 110pt (W2).
 private let exploreToplistCoverSize: CGFloat = 140
 
@@ -236,7 +227,7 @@ struct ExploreView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: exploreSectionSpacing) {
+            LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 categoryChips
                     .padding(.top, Theme.Layout.pageTopPadding)
 
@@ -304,7 +295,7 @@ struct ExploreView: View {
                                     ProgressView().controlSize(.regular)
                                     Spacer()
                                 }
-                                .padding(.vertical, exploreSectionSpacing)
+                                .padding(.vertical, Theme.Layout.sectionSpacing)
                             }
                         } else if model.hasMore, model.errorMessage == nil {
                             Color.clear
@@ -329,6 +320,12 @@ struct ExploreView: View {
             .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle("精选")
+        // Same large-title mismatch as HomeView (system title ~21pt vs
+        // 24pt content, and the 22pt section header right below it):
+        // inline, the section header is the title row.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task(id: account.provider) {
             await model.refreshQQCategories()
             await model.loadIfNeeded()
@@ -353,7 +350,7 @@ struct ExploreView: View {
                     } label: {
                         Text(LocalizedStringKey(chip.title))
                     }
-                    .buttonStyle(.chip(isSelected: model.selectedCategory == chip.id))
+                    .buttonStyle(.largeChip(isSelected: model.selectedCategory == chip.id))
                 }
                 if account.provider == .qq, model.qqCategoriesFailed {
                     Button {
@@ -361,13 +358,12 @@ struct ExploreView: View {
                     } label: {
                         Text("重试")
                     }
-                    .buttonStyle(.chip(isSelected: false))
+                    .buttonStyle(.largeChip(isSelected: false))
                 }
                 Spacer().frame(width: Theme.Layout.contentInset - Theme.Spacing.control)
             }
-            // The chip glyphs live in the shared `.chip` style (read-only
-            // for this leg); the wider gaps + taller row carry the
-            // enlargement here — see the report for the follow-up.
+            // The chips use the opt-in `.largeChip` style (15pt label);
+            // the wider gaps + taller row carry the enlargement here.
             .padding(.vertical, Theme.Spacing.small)
         }
         .shelfEdgeClip()
@@ -401,8 +397,8 @@ struct ToplistGrid: View {
 
     var body: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: exploreSectionSpacing)],
-            alignment: .leading, spacing: exploreSectionSpacing
+            columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: Theme.Layout.sectionSpacing)],
+            alignment: .leading, spacing: Theme.Layout.sectionSpacing
         ) {
             ForEach(toplists) { toplist in
                 NavigationLink(value: Destination.playlist(toplist.id)) {
@@ -449,7 +445,7 @@ struct ToplistGrid: View {
 // MARK: - Skeletons (W2)
 
 /// Playlist-grid placeholder mirroring the enlarged CoverCardBody:
-/// a square cover at the cell width + one 20pt title line.
+/// a square cover at the cell width + one 17pt title line.
 private struct ExploreCardSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
@@ -457,7 +453,7 @@ private struct ExploreCardSkeleton: View {
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 120, height: 25)
+                .frame(width: 120, height: 22)
         }
     }
 }
@@ -466,7 +462,7 @@ private struct ExploreCardSkeleton: View {
 /// a 140pt cover + title / frequency / three preview lines.
 private struct ExploreToplistSkeleton: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: exploreSectionSpacing) {
+        VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             ForEach(0..<3, id: \.self) { _ in
                 HStack(spacing: Theme.Spacing.component) {
                     SkeletonView(cornerRadius: Theme.Radius.small)
@@ -474,7 +470,7 @@ private struct ExploreToplistSkeleton: View {
                     VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                         SkeletonView(cornerRadius: Theme.Radius.badge)
                             .frame(maxWidth: 160, alignment: .leading)
-                            .frame(height: 20)
+                            .frame(height: 22)
                         SkeletonView(cornerRadius: Theme.Radius.badge)
                             .frame(maxWidth: 110, alignment: .leading)
                             .frame(height: 14)
@@ -525,6 +521,11 @@ struct ToplistsView: View {
             }
         }
         .navigationTitle("排行榜")
+        // Same large-title mismatch as HomeView: inline, the grid is the
+        // content and its first card sits on the 24pt line.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task {
             if toplists.isEmpty {
                 toplists = (try? await MusicAPI.toplists()) ?? []

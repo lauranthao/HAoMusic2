@@ -114,10 +114,10 @@ struct PlaylistDetailHero<Actions: View>: View {
                     .accessibilityHidden(true)
             }
 
-            // Bar heights match the real line heights (28pt title ≈ 34,
+            // Bar heights match the real line heights (22pt title ≈ 28,
             // 15pt secondary ≈ 20) so the hero does not jump when it loads.
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 180, height: 34)
+                .frame(width: 180, height: 28)
                 .padding(.top, Theme.Spacing.group)
                 .padding(.horizontal, Theme.Spacing.component)
 
@@ -308,7 +308,7 @@ struct DetailShareButton: View {
 
 /// The one wide (iPad / desktop) detail header:
 /// one cover size (min(280, max(233, width * 0.3))), Radius.detail (16),
-/// detailHeroTitle (28), group / small spacing, shared gradient play capsule.
+/// detailHeroTitle (22), group / small spacing, shared gradient play capsule.
 /// No fixed height: the cover and the text block size it. The description
 /// popover is owned here so the three pages share one presentation.
 struct DetailWideHeader<Actions: View>: View {

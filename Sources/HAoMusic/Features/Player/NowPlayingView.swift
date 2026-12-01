@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// Immersive full-window now-playing page: artwork-tinted gradient backdrop,
 /// large artwork on the left, big synced lyrics on the right.
@@ -7,6 +8,7 @@ struct NowPlayingView: View {
 
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
+    @ObservedObject private var windowVisibility = MainWindowVisibility.shared
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -97,8 +99,13 @@ struct NowPlayingView: View {
                     HStack(spacing: 8) {
                         #if os(iOS)
                         // The EQ button used to sit here; the reference design
-                        // moved it into the "..." menu instead.
-                        soundEffectsMenu()
+                        // moved it into the "..." menu instead. Hidden while
+                        // the full-screen lyrics page is up: its title row
+                        // carries its own "..." menu, and this one would sit
+                        // on top of the title row's buttons.
+                        if !showLyricsOnMobile {
+                            soundEffectsMenu()
+                        }
                         #endif
 
                         // No lyrics matched this song: there is no lyrics
@@ -107,9 +114,11 @@ struct NowPlayingView: View {
                         // page is open it stays so the user can go back.
                         if player.lyrics?.isEmpty != true || showLyricsOnMobile {
                             Button {
-                                withAnimation(AppAnimation.spring) {
-                                    showLyricsOnMobile.toggle()
-                                }
+                                // Plain set: the staged lyrics motion is
+                                // driven by the `showLyricsOnMobile` value,
+                                // and a spring transaction here would
+                                // override its timing.
+                                showLyricsOnMobile.toggle()
                             } label: {
                                 Image(systemName: showLyricsOnMobile ? "music.note" : "quote.bubble")
                                     .font(.system(size: 14, weight: .semibold))
@@ -157,6 +166,9 @@ struct NowPlayingView: View {
         .ignoresSafeArea()
         #endif
         .preferredColorScheme(.dark)
+        .onChange(of: windowVisibility.isVisible) { visible in
+            Task { @MainActor in LyricBlurGate.shared.setWindowActive(visible) }
+        }
         #if os(iOS)
         .soundEffectsPresentation(
             isPresented: $showSoundEffects,
@@ -185,6 +197,12 @@ struct NowPlayingView: View {
             if settings.nowPlayingMode == .minimal || settings.nowPlayingMode == .vinyl {
                 showLyricsOnMobile = false
             }
+        }
+        .onChange(of: showLyricsOnMobile) { _ in
+            Task { @MainActor in LyricBlurGate.shared.beginTransition() }
+        }
+        .onChange(of: player.showNowPlaying) { _ in
+            Task { @MainActor in LyricBlurGate.shared.beginTransition() }
         }
         #endif
         #if os(macOS)
@@ -536,7 +554,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -547,7 +565,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 17),
+                        font: .system(size: 20),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -763,16 +781,32 @@ struct NowPlayingView: View {
                     .padding(.horizontal, Theme.Spacing.group)
                 controls()
             }
-            .padding(.bottom, Theme.Spacing.group)
+            .padding(.bottom, Theme.Spacing.component)
             #endif
         }
         .padding(.horizontal, Theme.Spacing.component)
     }
 
-    /// The lyrics page scales up from 90% as it fades in; a plain fade when
-    /// Reduce Motion is on.
-    private var lyricsEntranceTransition: AnyTransition {
-        reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity)
+    /// The staged-motion curve for the full-screen lyrics page: the
+    /// system's smooth spring where available, the matching timing curve
+    /// below iOS 17 / macOS 14. Nil under Reduce Motion — the page swaps
+    /// instantly instead.
+    private func stagedMotion(duration: Double, delay: Double = 0) -> Animation? {
+        guard !reduceMotion else { return nil }
+        if #available(iOS 17, macOS 14, *) {
+            return .smooth(duration: duration).delay(delay)
+        }
+        return .timingCurve(0.4, 0, 0.2, 1, duration: duration).delay(delay)
+    }
+
+    /// The lyrics panel's entrance spring (stiffness 350 / damping 40).
+    /// The interpolating spring needs iOS 17 / macOS 14; older systems
+    /// fall back to the app spring.
+    private var lyricsPanelSpring: Animation {
+        if #available(iOS 17, macOS 14, *) {
+            return .interpolatingSpring(mass: 1, stiffness: 350, damping: 40)
+        }
+        return AppAnimation.spring
     }
 
     private func classicCompactLayout(size: CGSize) -> some View {
@@ -789,29 +823,51 @@ struct NowPlayingView: View {
         // 390×844 → 358 (+53.8); 402×874 → 370 (+56.4);
         // 430×932 → 380 (+44.6); SE 375×667 → 280.1 (unchanged).
         let artworkDim = min(size.width - 32, max(size.height * 0.42, size.height - 416), 380)
+        #if os(iOS)
+        // Full-screen lyrics: the classic page is three layers. The lyrics
+        // page stays mounted behind the artwork — its text hosts are never
+        // rebuilt across the transition, so the first frames don't stall —
+        // and the controls stay in place at the bottom in both states.
+        // Tapping the cover, the mini lyrics or the lyrics button opens the
+        // lyrics page with the staged motion below; the animation lives on
+        // the `showLyricsOnMobile` value, so the toggles set it plainly,
+        // with no `withAnimation` wrapper that would override the staging.
+        return VStack(spacing: Theme.Spacing.component) {
+            ZStack {
+                classicLyricsLayer()
+                    .allowsHitTesting(showLyricsOnMobile)
+                    .accessibilityHidden(!showLyricsOnMobile)
+
+                classicArtworkLayer(artworkDim: artworkDim)
+                    .offset(y: showLyricsOnMobile && !reduceMotion ? -300 : 0)
+                    .opacity(showLyricsOnMobile ? 0 : 1)
+                    .animation(
+                        stagedMotion(duration: showLyricsOnMobile ? 0.24 : 0.22,
+                                     delay: showLyricsOnMobile ? 0 : 0.07),
+                        value: showLyricsOnMobile
+                    )
+                    .allowsHitTesting(!showLyricsOnMobile)
+                    .accessibilityHidden(showLyricsOnMobile)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // The scrubber sits on the same 16pt column line as the cover,
+            // the title and the transport — like the immersive mode. The
+            // extra 24pt inset left it narrower than the cover.
+            VStack(spacing: Theme.Spacing.component) {
+                NowPlayingScrubber()
+                controls()
+            }
+            .padding(.bottom, Theme.Spacing.component)
+        }
+        .padding(.horizontal, Theme.Spacing.component)
+        #else
         return VStack(spacing: Theme.Spacing.component) {
             Spacer().frame(height: 44)
             if showLyricsOnMobile {
-                #if os(iOS)
-                NowPlayingLyricsPager(isShown: true, horizontalInset: 32) {
-                    lyricsColumn
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(AppAnimation.spring) {
-                        showLyricsOnMobile = false
-                    }
-                }
-                .transition(.asymmetric(
-                    insertion: lyricsEntranceTransition,
-                    removal: .opacity
-                ))
-                #else
                 lyricsColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity)
-                #endif
             } else {
                 VStack(spacing: Theme.Spacing.component) {
                     artworkView(size: artworkDim) {
@@ -839,10 +895,83 @@ struct NowPlayingView: View {
                 NowPlayingScrubber()
                 controls()
             }
-            .padding(.bottom, Theme.Spacing.group)
+            .padding(.bottom, Theme.Spacing.component)
         }
         .padding(.horizontal, Theme.Spacing.component)
+        #endif
     }
+
+    #if os(iOS)
+    /// The full-screen lyrics page: a compact title row up top, the lyrics
+    /// list in the middle. Pre-mounted (its rows sit at opacity 0 while
+    /// closed) so the lyrics viewport is never rebuilt across the
+    /// transition. The scrubber and transport stay in the controls row
+    /// below this layer, so lyrics never slide under them and the page
+    /// never traps the user without playback controls.
+    private func classicLyricsLayer() -> some View {
+        VStack(spacing: Theme.Spacing.component) {
+            // 44pt of header clearance, plus 20pt so the title row's
+            // trailing buttons clear the top-trailing lyrics toggle.
+            Spacer().frame(height: 64)
+            HStack(spacing: Theme.Spacing.control) {
+                artworkView(size: 72, cornerRadius: Theme.Radius.large) {
+                    showLyricsOnMobile = false
+                }
+                MinimalTrackInfoRow(
+                    onOpenDestination: onOpenDestination,
+                    onOpenSoundEffects: { showSoundEffects = true }
+                )
+            }
+            .offset(y: showLyricsOnMobile || reduceMotion ? 0 : 40)
+            .opacity(showLyricsOnMobile ? 1 : 0)
+            .animation(
+                stagedMotion(duration: showLyricsOnMobile ? 0.40 : 0.24,
+                             delay: showLyricsOnMobile ? 0.08 : 0),
+                value: showLyricsOnMobile
+            )
+
+            // Scale and opacity sit on separate containers so neither
+            // animation overrides the other.
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    NowPlayingLyricsPager(isShown: showLyricsOnMobile, horizontalInset: 32) {
+                        lyricsColumn
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        showLyricsOnMobile = false
+                    }
+                }
+                .scaleEffect(!showLyricsOnMobile && !reduceMotion ? 0.90 : 1)
+                .animation(reduceMotion ? nil : lyricsPanelSpring, value: showLyricsOnMobile)
+            }
+            .opacity(showLyricsOnMobile ? 1 : 0)
+            .animation(
+                reduceMotion ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.18),
+                value: showLyricsOnMobile
+            )
+        }
+    }
+
+    /// The artwork state of the classic page: cover, title and mini
+    /// lyrics. Slides up and fades when the lyrics page comes in.
+    private func classicArtworkLayer(artworkDim: CGFloat) -> some View {
+        VStack(spacing: Theme.Spacing.component) {
+            Spacer().frame(height: 44)
+            VStack(spacing: Theme.Spacing.component) {
+                artworkView(size: artworkDim) {
+                    showLyricsOnMobile = true
+                }
+                trackMetaView(width: artworkDim)
+                MiniLyricsView {
+                    showLyricsOnMobile = true
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+    #endif
 
     #if os(iOS)
     private func immersiveCompactLayout(size: CGSize) -> some View {
@@ -941,7 +1070,7 @@ struct NowPlayingView: View {
             )
         }
         .padding(.top, Theme.Spacing.component)
-        .padding(.bottom, Theme.Spacing.small)
+        .padding(.bottom, Theme.Spacing.component)
         .accessibilityIdentifier("immersiveControls")
     }
 
@@ -1105,7 +1234,7 @@ struct NowPlayingView: View {
         }
         .frame(width: contentWidth)
         .padding(.horizontal, Theme.Spacing.component)
-        .padding(.bottom, 32)
+        .padding(.bottom, Theme.Spacing.component)
         .animation(AppAnimation.quick, value: showLyricsOnMobile)
     }
 
@@ -1243,7 +1372,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -1254,7 +1383,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 17),
+                        font: .system(size: 20),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -1544,9 +1673,11 @@ struct NowPlayingView: View {
                             ForEach(lyrics.lines) { line in
                                 Group {
                                     if karaoke {
-                                        landscapeKaraokeLine(line, isActive: line.id == activeIndex)
+                                        landscapeKaraokeLine(line, isActive: line.id == activeIndex,
+                                                             distance: activeIndex.map { line.id - $0 })
                                     } else {
-                                        bigLyricLine(line, isActive: line.id == activeIndex)
+                                        bigLyricLine(line, isActive: line.id == activeIndex,
+                                                     distance: activeIndex.map { line.id - $0 })
                                     }
                                 }
                                 .id(line.id)
@@ -1630,79 +1761,243 @@ struct NowPlayingView: View {
         }
     }
 
-    private func bigLyricLine(_ line: LyricLine, isActive: Bool) -> some View {
-        Button {
+    private func bigLyricLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
+        DistanceLyricRow(
+            line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
+            mainActiveSize: 32, mainInactiveSize: 24,
+            mainActiveWeight: .bold, mainInactiveWeight: .semibold,
+            subActiveSize: 18, subInactiveSize: 16,
+            translationActiveSize: 19, translationInactiveSize: 17,
+            rowSpacing: Theme.Spacing.tight, centered: false
+        ) {
             player.seek(to: line.time)
-        } label: {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
-                    Text(romaji)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                }
-                LyricMainText(
-                    line: line, isActive: isActive,
-                    size: isActive ? 32 : 24, weight: isActive ? .bold : .semibold,
-                    verbatim: settings.verbatimLyrics
-                )
-                if settings.showLyricsTranslation, let translation = line.translation {
-                    Text(translation)
-                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .blur(radius: isActive || isUserScrolling ? 0 : 0.4)
-            .scaleEffect(isActive ? 1.02 : 1, anchor: .leading)
         }
-        .buttonStyle(.plain)
-        .animation(AppAnimation.spring, value: isActive)
-        .animation(AppAnimation.quick, value: isUserScrolling)
+        .equatable()
     }
 
     /// Centre-aligned karaoke line for the landscape page. The active line is
     /// large and carries the verbatim wipe like a KTV subtitle; the neighbours
     /// stay smaller and dimmer so the eye follows the sung line.
-    private func landscapeKaraokeLine(_ line: LyricLine, isActive: Bool) -> some View {
-        // A karaoke row redraws every frame while it is sung, and its glyphs
-        // carry their own glow; blurring the whole row for a shadow on each
-        // of those frames drops frames. Rows that never wipe keep theirs.
-        let isKaraoke = isActive && settings.verbatimLyrics && !(line.words?.isEmpty ?? true)
-        return Button {
+    /// The sung line never blurs, so the verbatim wipe stays cheap: only
+    /// the resting rows carry the distance blur.
+    private func landscapeKaraokeLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
+        DistanceLyricRow(
+            line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
+            mainActiveSize: 38, mainInactiveSize: 24,
+            mainActiveWeight: .bold, mainInactiveWeight: .medium,
+            subActiveSize: 18, subInactiveSize: 16,
+            translationActiveSize: 19, translationInactiveSize: 17,
+            rowSpacing: Theme.Spacing.small, centered: true
+        ) {
             player.seek(to: line.time)
-        } label: {
-            VStack(spacing: Theme.Spacing.small) {
+        }
+        .equatable()
+    }
+}
+
+// MARK: - Distance-graded lyric rows
+
+/// Blur gate for the lyric lists: every blurred row is its own offscreen
+/// pass, and re-rendering them each frame through a transition stutters the
+/// motion even with an idle main thread. Rows render sharp while the player
+/// is zooming in or out, while the full-screen lyrics page is staging in or
+/// out, or while the window is hidden; the blur eases back once the motion
+/// settles (~0.7s, the zoom presentation's length).
+@MainActor
+final class LyricBlurGate: ObservableObject {
+    static let shared = LyricBlurGate()
+    @Published private(set) var suppressed = false
+
+    private var transitioning = false
+    private var windowActive = true
+    private var settle: Task<Void, Never>?
+
+    /// Call when a transition starts: player open/close, full-screen
+    /// lyrics in/out. Blur stays off until the motion settles.
+    func beginTransition() {
+        transitioning = true
+        refresh()
+        settle?.cancel()
+        settle = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.transitioning = false
+            self.refresh()
+        }
+    }
+
+    /// Call when the window's visibility changes.
+    func setWindowActive(_ active: Bool) {
+        windowActive = active
+        refresh()
+    }
+
+    private func refresh() {
+        let next = transitioning || !windowActive
+        if next != suppressed { suppressed = next }
+    }
+}
+
+/// The distance-graded lyric treatment, shared by every lyrics list: blur
+/// and opacity are graded by the row's distance from the sung line, so far
+/// lines dissolve instead of cutting off. Pure functions, so the desktop
+/// panel can use the same curve with its own colours.
+enum LyricRowTreatment {
+    /// Blur and opacity reach their limits six rows from the active line.
+    static let maxDistance = 6
+
+    static func clampedDistance(_ distance: Int?) -> Int? {
+        distance.map { min(max($0, -maxDistance), maxDistance) }
+    }
+
+    /// `min(3.5, |distance| * 0.65)`: the sung line is sharp, six rows out
+    /// the blur caps at 3.5. Zero while browsing, under Reduce Motion or
+    /// increased contrast, while the gate is suppressing, or while no line
+    /// is active (e.g. across a track change).
+    static func blur(
+        distance: Int?, isBrowsing: Bool, reduceMotion: Bool,
+        increasedContrast: Bool, gateSuppressed: Bool
+    ) -> CGFloat {
+        guard let distance, distance != 0, !isBrowsing, !reduceMotion,
+              !increasedContrast, !gateSuppressed else { return 0 }
+        return min(3.5, CGFloat(abs(distance)) * 0.65)
+    }
+
+    /// The sung line is 1; already-sung lines sit at 0.30; upcoming lines
+    /// fade from 0.58 by 0.055 a row, floored at 0.30; browsing (or
+    /// increased contrast) holds every line at 0.72. No active line yet —
+    /// e.g. across a track change — reads as browsing.
+    static func opacity(
+        distance: Int?, isActive: Bool, isBrowsing: Bool, increasedContrast: Bool
+    ) -> Double {
+        if isActive { return 1 }
+        if isBrowsing || increasedContrast { return 0.72 }
+        guard let distance else { return 0.72 }
+        return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
+    }
+
+    /// Non-active rows rest at 0.98; the sung line (and every row while
+    /// browsing) stays full size.
+    static func scale(isActive: Bool, isBrowsing: Bool) -> CGFloat {
+        (isActive || isBrowsing) ? 1 : 0.98
+    }
+}
+
+/// One lyric row for every player lyrics list, with the distance-graded
+/// treatment above. Equatable, so a line change re-renders only the rows
+/// whose own visual inputs changed — never the whole column. The seek
+/// closure is deliberately left out of the equality check.
+private struct DistanceLyricRow: View, Equatable {
+    let line: LyricLine
+    let isActive: Bool
+    /// Signed rows from the active line (negative = already sung); nil
+    /// while no line is active, e.g. across a track change.
+    let distance: Int?
+    let isBrowsing: Bool
+    let mainActiveSize: CGFloat
+    let mainInactiveSize: CGFloat
+    let mainActiveWeight: Font.Weight
+    let mainInactiveWeight: Font.Weight
+    let subActiveSize: CGFloat
+    let subInactiveSize: CGFloat
+    let translationActiveSize: CGFloat
+    let translationInactiveSize: CGFloat
+    let rowSpacing: CGFloat
+    let centered: Bool
+    /// Inner padding of the row itself (the minimal mode's 12pt/4pt).
+    var horizontalPadding: CGFloat = 0
+    var verticalPadding: CGFloat = 0
+    let seek: () -> Void
+
+    @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ObservedObject private var blurGate = LyricBlurGate.shared
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.line == rhs.line && lhs.isActive == rhs.isActive
+            && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
+            && lhs.mainActiveSize == rhs.mainActiveSize && lhs.mainInactiveSize == rhs.mainInactiveSize
+            && lhs.mainActiveWeight == rhs.mainActiveWeight && lhs.mainInactiveWeight == rhs.mainInactiveWeight
+            && lhs.subActiveSize == rhs.subActiveSize && lhs.subInactiveSize == rhs.subInactiveSize
+            && lhs.translationActiveSize == rhs.translationActiveSize
+            && lhs.translationInactiveSize == rhs.translationInactiveSize
+            && lhs.rowSpacing == rhs.rowSpacing && lhs.centered == rhs.centered
+            && lhs.horizontalPadding == rhs.horizontalPadding
+            && lhs.verticalPadding == rhs.verticalPadding
+    }
+
+    private nonisolated var visualDistance: Int? {
+        LyricRowTreatment.clampedDistance(distance)
+    }
+
+    private var rowBlur: CGFloat {
+        LyricRowTreatment.blur(
+            distance: visualDistance, isBrowsing: isBrowsing, reduceMotion: reduceMotion,
+            increasedContrast: contrast == .increased, gateSuppressed: blurGate.suppressed
+        )
+    }
+
+    private var rowOpacity: Double {
+        LyricRowTreatment.opacity(
+            distance: visualDistance, isActive: isActive, isBrowsing: isBrowsing,
+            increasedContrast: contrast == .increased
+        )
+    }
+
+    /// The opacity spring. The interpolating spring needs iOS 17 / macOS 14;
+    /// older systems fall back to the app spring.
+    private var opacitySpring: Animation {
+        if #available(iOS 17, macOS 14, *) {
+            return .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)
+        }
+        return AppAnimation.spring
+    }
+
+    var body: some View {
+        Button(action: seek) {
+            VStack(alignment: centered ? .center : .leading, spacing: rowSpacing) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
+                        .font(.system(size: isActive ? subActiveSize : subInactiveSize, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
                 LyricMainText(
                     line: line, isActive: isActive,
-                    size: isActive ? 38 : 24,
-                    weight: isActive ? .bold : .medium,
+                    size: isActive ? mainActiveSize : mainInactiveSize,
+                    weight: isActive ? mainActiveWeight : mainInactiveWeight,
                     verbatim: settings.verbatimLyrics,
-                    alignment: .center
+                    // The row opacity below is the only dimming: the main
+                    // text renders at full strength and the curve dims it.
+                    inactiveOpacity: 1,
+                    alignment: centered ? .center : .left
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
+                        .font(.system(size: isActive ? translationActiveSize : translationInactiveSize, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .multilineTextAlignment(centered ? .center : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             .contentShape(Rectangle())
-            .opacity(isActive ? 1 : 0.45)
-            .scaleEffect(isActive ? 1 : 0.95)
-            .blur(radius: isActive || isUserScrolling ? 0 : 0.4)
-            .shadow(color: Theme.Shadow.card.color, radius: isKaraoke ? 0 : (isActive ? Theme.Shadow.card.radius : 0), x: Theme.Shadow.card.x, y: isKaraoke ? 0 : (isActive ? Theme.Shadow.card.y : 0))
+            .opacity(rowOpacity)
+            .scaleEffect(LyricRowTreatment.scale(isActive: isActive, isBrowsing: isBrowsing),
+                         anchor: centered ? .center : .leading)
+            // A transparent shadow still costs an offscreen pass per visible
+            // row, so the glow is only on the sung line.
+            .shadow(color: .white.opacity(isActive ? 0.14 : 0), radius: isActive ? 12 : 0)
+            .animation(reduceMotion ? nil : opacitySpring, value: rowOpacity)
+            .blur(radius: rowBlur)
+            // Drop blur instantly when a transition starts; ease it back
+            // afterwards.
+            .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: rowBlur)
         }
         .buttonStyle(.plain)
-        .animation(AppAnimation.spring, value: isActive)
-        .animation(AppAnimation.quick, value: isUserScrolling)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
     }
 }
 
@@ -1945,13 +2240,17 @@ private struct IOSImmersiveLyricsColumn: View {
                                 ForEach(lyrics.lines) { line in
                                     lyricLine(
                                         line,
-                                        isActive: line.id == activeIndex
+                                        isActive: line.id == activeIndex,
+                                        distance: activeIndex.map { line.id - $0 }
                                     )
                                     .id(line.id)
                                 }
                                 Color.clear.frame(height: geo.size.height / 2)
                             }
-                            .padding(.horizontal, Theme.Spacing.tight)
+                            // 24pt, like the classic list: with the pager's
+                            // 32pt inset the lyric text lands on the same
+                            // 56pt line in every compact mode.
+                            .padding(.horizontal, Theme.Spacing.group)
                         }
                     }
                     .mask(edgeMask)
@@ -2007,7 +2306,7 @@ private struct IOSImmersiveLyricsColumn: View {
                     SkeletonView().frame(width: 180, height: 30)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Spacing.tight)
+                .padding(.horizontal, Theme.Spacing.group)
             } else {
                 // No lyrics matched this song: show nothing.
                 EmptyView()
@@ -2045,40 +2344,18 @@ private struct IOSImmersiveLyricsColumn: View {
         )
     }
 
-    private func lyricLine(_ line: LyricLine, isActive: Bool) -> some View {
-        Button {
+    private func lyricLine(_ line: LyricLine, isActive: Bool, distance: Int?) -> some View {
+        DistanceLyricRow(
+            line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
+            mainActiveSize: 32, mainInactiveSize: 24,
+            mainActiveWeight: .bold, mainInactiveWeight: .semibold,
+            subActiveSize: 18, subInactiveSize: 16,
+            translationActiveSize: 19, translationInactiveSize: 17,
+            rowSpacing: Theme.Spacing.tight, centered: false
+        ) {
             player.seek(to: line.time)
-        } label: {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
-                    Text(romaji)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                }
-
-                LyricMainText(
-                    line: line,
-                    isActive: isActive,
-                    size: isActive ? 32 : 24,
-                    weight: isActive ? .bold : .semibold,
-                    verbatim: settings.verbatimLyrics
-                )
-
-                if settings.showLyricsTranslation, let translation = line.translation {
-                    Text(translation)
-                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .blur(radius: isActive || isUserScrolling ? 0 : 0.4)
-            .scaleEffect(isActive ? 1.02 : 1.0, anchor: .leading)
         }
-        .buttonStyle(.plain)
-        .animation(AppAnimation.spring, value: isActive)
-        .animation(AppAnimation.quick, value: isUserScrolling)
+        .equatable()
     }
 }
 
@@ -2141,7 +2418,7 @@ private struct CompactTrackHeader: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -2152,7 +2429,7 @@ private struct CompactTrackHeader: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: .system(size: 17),
+                        font: .system(size: 20),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -2452,13 +2729,17 @@ private struct IOSMinimalLyricsColumn: View {
                                 ForEach(lyrics.lines) { line in
                                     lyricLine(
                                         line,
-                                        isActive: line.id == activeIndex
+                                        isActive: line.id == activeIndex,
+                                        distance: activeIndex.map { line.id - $0 }
                                     )
                                     .id(line.id)
                                 }
                                 Color.clear.frame(height: geometry.size.height / 2)
                             }
-                            .padding(.horizontal, 2)
+                            // 12pt here + 12pt on each row = 24pt, like the
+                            // classic list: with the pager's 32pt inset the
+                            // lyric text lands on the same 56pt line.
+                            .padding(.horizontal, 12)
                         }
                         .mask(edgeMask)
                         .contentShape(Rectangle())
@@ -2527,7 +2808,7 @@ private struct IOSMinimalLyricsColumn: View {
                         SkeletonView().frame(width: 160, height: 20)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.Spacing.control)
+                    .padding(.horizontal, Theme.Spacing.group)
                 }
             }
         }
@@ -2552,41 +2833,21 @@ private struct IOSMinimalLyricsColumn: View {
 
     private func lyricLine(
         _ line: LyricLine,
-        isActive: Bool
+        isActive: Bool,
+        distance: Int?
     ) -> some View {
-        Button {
+        DistanceLyricRow(
+            line: line, isActive: isActive, distance: distance, isBrowsing: isUserScrolling,
+            mainActiveSize: 22, mainInactiveSize: 20,
+            mainActiveWeight: .bold, mainInactiveWeight: .bold,
+            subActiveSize: 16, subInactiveSize: 14,
+            translationActiveSize: 16, translationInactiveSize: 14,
+            rowSpacing: Theme.Spacing.tight, centered: false,
+            horizontalPadding: Theme.Spacing.control, verticalPadding: Theme.Spacing.tight
+        ) {
             player.seek(to: line.time)
-        } label: {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
-                    Text(romaji)
-                        .font(.system(size: isActive ? 16 : 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                LyricMainText(
-                    line: line, isActive: isActive,
-                    size: isActive ? 22 : 20, weight: .bold,
-                    verbatim: settings.verbatimLyrics
-                )
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if settings.showLyricsTranslation, let translation = line.translation {
-                    Text(translation)
-                        .font(.system(size: isActive ? 16 : 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .padding(.horizontal, Theme.Spacing.control)
-            .padding(.vertical, Theme.Spacing.tight)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .animation(AppAnimation.spring, value: isActive)
+        .equatable()
     }
 }
 
@@ -2646,7 +2907,7 @@ private struct MinimalTrackInfoRow: View {
         VStack(alignment: alignment, spacing: Theme.Spacing.tight) {
             HStack(spacing: 6) {
                 Text(player.currentTrack?.name ?? "")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if player.currentTrack?.fee == 1 {
@@ -2657,7 +2918,7 @@ private struct MinimalTrackInfoRow: View {
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
-                    font: .system(size: 17),
+                    font: .system(size: 20),
                     color: .white.opacity(0.8),
                     onOpenDestination: onOpenDestination
                 )

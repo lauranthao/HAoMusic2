@@ -24,7 +24,7 @@ struct DownloadedMusicView: View {
     var body: some View {
         let displayed = tracks
         let visible = !downloads.isReady && downloads.errorMessage == nil ? [] : displayed
-        TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Spacing.component) {
+        TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Layout.sectionSpacing) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 if isSelecting { selectionHeader(tracks: displayed) } else { header(tracks: displayed) }
 
@@ -46,6 +46,7 @@ struct DownloadedMusicView: View {
                 .padding(.horizontal, Theme.Layout.contentInset - 10)
         } footer: {
             PlayerClearanceSpacer()
+                .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         // NavigationStack keeps its previous page behind this destination.
         // Give the music page a surface so transparent scroll content cannot
@@ -55,7 +56,9 @@ struct DownloadedMusicView: View {
         .background(Platform.windowBackgroundColor)
         .navigationTitle(collection?.name ?? String(localized: "已下载"))
         #if os(iOS)
-        .navigationBarTitleDisplayMode(collectionID == nil ? .large : .inline)
+        // No large title on the root page either: the system large title
+        // sits ~4pt left of the 24pt content edge (same as 首页 "推荐").
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await downloads.start(); await downloads.refreshLibrary() }
         .toolbar {
@@ -207,7 +210,7 @@ struct DownloadTasksView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("任务：\(downloads.pendingJobs.count)")
                         .font(Theme.Typography.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -257,6 +260,7 @@ struct DownloadTasksView: View {
                     .padding(.horizontal, Theme.Layout.contentInset - 10)
                 }
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         }
         .navigationTitle("下载任务")

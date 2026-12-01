@@ -13,7 +13,11 @@ import Combine
 /// It also keeps the stack apart from `SettingsView`, which re-renders on
 /// every settings change.
 struct SettingsSheet: View {
-    var titleDisplayMode: NavigationBarItem.TitleDisplayMode = .automatic
+    // Inline, not large: the large title's leading edge sits ~4pt left of
+    // the form content (same mismatch as the home tab's "推荐" title), so
+    // the two never line up. The navigation bar still shows "设置" once
+    // scrolled.
+    var titleDisplayMode: NavigationBarItem.TitleDisplayMode = .inline
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openDestination) private var openDestination
     @State private var path: [SettingsView.SettingsPage] = []

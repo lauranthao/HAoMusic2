@@ -281,24 +281,15 @@ final class SearchViewModel: ObservableObject {
     }
 }
 
-/// Search-only section metrics (W4 visual leg), mirroring HomeView's W1
-/// `homeSectionSpacing` and ExploreView's `exploreSectionSpacing`:
-/// 28pt section gaps on iOS; macOS keeps the shared `sectionSpacing`
-/// (34pt), which is already larger. The shared token must not move.
+/// Search-only section metrics (W4 visual leg): section gaps come from
+/// the shared `Theme.Layout.sectionSpacing` (28pt iOS / 34pt macOS).
+/// Cover-shelf row for 17pt card titles: the same 218pt home
+/// shelves use (`homeCoverShelfHeight`); the 224pt value was sized for
+/// the old 20pt titles. macOS mirrors home (226).
 #if os(iOS)
-private let searchSectionSpacing: CGFloat = 28
+private let searchCoverShelfHeight: CGFloat = 218
 #else
-private let searchSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
-#endif
-
-/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
-/// shelves use (`homeCoverShelfHeight`); the shared
-/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
-/// macOS mirrors home (232).
-#if os(iOS)
-private let searchCoverShelfHeight: CGFloat = 224
-#else
-private let searchCoverShelfHeight: CGFloat = 232
+private let searchCoverShelfHeight: CGFloat = 226
 #endif
 
 struct SearchView: View {
@@ -356,6 +347,12 @@ struct SearchView: View {
         }
         #endif
         .navigationTitle("搜索")
+        // Same large-title mismatch as HomeView (system title ~21pt vs
+        // 24pt content): inline, so the tab picker / history header is
+        // the first content row on the 24pt line.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task(id: model.tab) {
             await model.load(tab: model.tab)
         }
@@ -365,7 +362,9 @@ struct SearchView: View {
     private var searchContent: some View {
         #if os(macOS)
         if model.tab == .songs, !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            TrackListScrollView(trackIDs: model.songs.map(\.id)) {
+            // Header→rows and rows→footer gaps are section gaps
+            // (34pt macOS), not the 20pt default.
+            TrackListScrollView(trackIDs: model.songs.map(\.id), spacing: Theme.Layout.sectionSpacing) {
                 VStack(spacing: Theme.Layout.sectionSpacing) {
                     tabPicker
                     suggestionSection
@@ -385,7 +384,10 @@ struct SearchView: View {
                 TrackListView(tracks: model.songs, layout: layout)
                     .padding(.horizontal, Theme.Layout.contentInset - 10)
             } footer: {
+                // 16pt below the spacer, the bottom breathing every
+                // browsing page uses (rows→spacer gap is `spacing` above).
                 PlayerClearanceSpacer()
+                    .padding(.bottom, Theme.Layout.contentInset - 8)
             }
         } else {
             mixedResults.clipped()
@@ -397,7 +399,7 @@ struct SearchView: View {
 
     private var mixedResults: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: searchSectionSpacing) {
+            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
 
@@ -439,7 +441,10 @@ struct SearchView: View {
     }
 
     private var emptySearchPrompt: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.group) {
+        // History block / hot search / bare empty state are sections of
+        // this page, so they sit 28pt apart like every other section
+        // (was Theme.Spacing.group, 24pt).
+        VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             if !history.records.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                     HStack {
@@ -715,11 +720,13 @@ struct SearchView: View {
 /// just that record. Two sibling buttons inside one capsule — never a
 /// button inside a button — so each hit area is unambiguous.
 ///
-/// The capsule metrics are copied from ChipButtonStyle (15pt semibold
-/// label, 16pt horizontal / 10pt vertical padding, .primary 0.06 fill):
-/// the chip is one capsule holding two buttons, so the style itself cannot
-/// be applied to either button alone. Known deviation: no 0.95 press scale
-/// (that feedback belongs to a single Button).
+/// The capsule metrics are HistoryChip's own (15pt semibold label,
+/// 16pt horizontal / 10pt vertical padding, .primary 0.06 fill) — not
+/// copied from ChipButtonStyle, which is smaller (12pt label, 12pt
+/// horizontal / 6pt vertical padding): the chip is one capsule holding
+/// two buttons, so the style itself cannot be applied to either button
+/// alone. Known deviation: no 0.95 press scale (that feedback belongs
+/// to a single Button).
 private struct HistoryChip: View {
     let record: String
     let onSearch: () -> Void

@@ -25,7 +25,8 @@ struct ShortcutSettingsView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .padding(Theme.Spacing.component)
+            .padding(.horizontal, Theme.Spacing.group)
+            .padding(.vertical, Theme.Spacing.component)
             
             Form {
                 Section {
