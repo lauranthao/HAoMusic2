@@ -2264,7 +2264,7 @@ struct LyricMainText: View {
 
     var body: some View {
         if isActive, verbatim, let words = line.words, !words.isEmpty {
-            // Round 3: on iOS 17+ / macOS 14+ the sung line is lit by a
+            // Round 3: on iOS 18+ / macOS 15+ the sung line is lit by a
             // SwiftUI TextRenderer (per-character, 60 fps) instead of the
             // native host; below that, and for furigana lines (SwiftUI
             // Text has no ruby layout), the native host stays.
@@ -2272,7 +2272,7 @@ struct LyricMainText: View {
             // platforms: a per-frame SwiftUI value here re-measured the
             // page's whole layout while a verbatim line was up
             // (see KaraokeLyricLine).
-            if #available(iOS 17, macOS 14, *), !usesFurigana {
+            if #available(iOS 18, macOS 15, *), !usesFurigana {
                 KaraokeSwiftUILine(
                     line: line,
                     words: words,

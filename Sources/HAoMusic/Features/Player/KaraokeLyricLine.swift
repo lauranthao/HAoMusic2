@@ -373,7 +373,7 @@ final class KaraokeLineView: UIView {
 /// and holds still. Furigana lines never reach this view — SwiftUI
 /// Text has no ruby layout, so `LyricMainText` keeps those on the
 /// native host.
-@available(iOS 17, macOS 14, *)
+@available(iOS 18, macOS 15, *)
 struct KaraokeSwiftUILine: View {
     let line: LyricLine
     let words: [LyricWord]
@@ -424,14 +424,14 @@ struct KaraokeSwiftUILine: View {
 }
 
 /// Marks one character's index inside the karaoke line.
-@available(iOS 17, macOS 14, *)
+@available(iOS 18, macOS 15, *)
 private struct KaraokeCharIndex: TextAttribute {
     typealias Value = Int
 }
 
 /// Lights each character from its wipe opacity (0.34 → 1) and lifts it
 /// 1.5pt as it lights up. Unsung characters sit at the 0.34 floor.
-@available(iOS 17, macOS 14, *)
+@available(iOS 18, macOS 15, *)
 private struct KaraokeCharRenderer: TextRenderer {
     var alphas: [Double]
 
@@ -442,7 +442,7 @@ private struct KaraokeCharRenderer: TextRenderer {
                 continue
             }
             let alpha = index < alphas.count ? alphas[index] : 0.34
-            let lift = 1.5 * CGFloat((alpha - 0.34) / 0.66)
+            let lift: CGFloat = 1.5 * CGFloat((alpha - 0.34) / 0.66)
             context.opacity = alpha
             context.translateBy(x: 0, y: -lift)
             run.draw(in: &context)
