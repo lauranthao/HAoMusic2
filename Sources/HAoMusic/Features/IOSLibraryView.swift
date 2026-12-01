@@ -42,9 +42,33 @@ struct IOSLibraryView: View {
                 // carries the 72pt avatar (see PageTitleHeader). The
                 // title keeps its height — the row top is the title top,
                 // avatar or not.
-                PageTitleHeader(title: "我的", showAvatar: false)
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    .padding(.top, Theme.Layout.pageTopPadding)
+                // The settings gear lives in the title row, not the nav
+                // bar: a toolbar item keeps a 44pt navigation bar alive,
+                // which held this whole page ~53pt below home / Explore
+                // (measured 2026-12-01 on build9: home greeting top 82,
+                // 我的 title top 140 — home has no title and no toolbar
+                // items, so its bar is gone and its content starts right
+                // under the status bar). With nothing in the bar, it
+                // collapses the same way here and the title lands at the
+                // same height as the other pages; everything below it
+                // follows, since it is all one ScrollView. The gear is a
+                // 56pt glass circle, the same spot and size as the avatar
+                // on the other pages, with the avatar's 0.08 ring.
+                HStack(alignment: .top, spacing: Theme.Spacing.component) {
+                    PageTitleHeader(title: "我的", showAvatar: false)
+                    Button {
+                        presentSettingsSheet()
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 22))
+                            .frame(width: 56, height: 56)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                    }
+                    .accessibilityLabel("设置")
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.top, Theme.Layout.pageTopPadding)
 
                 if let profile = account.profile {
                     profileCard(profile: profile)
@@ -182,16 +206,6 @@ struct IOSLibraryView: View {
         #if os(macOS)
         .navigationTitle("我的")
         #endif
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    presentSettingsSheet()
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("设置")
-            }
-        }
         .alert("新建歌单", isPresented: $showNewPlaylist) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
