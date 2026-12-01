@@ -15,14 +15,27 @@ struct FMView: View {
     }
 
     var body: some View {
-        ZStack {
-            if account.hasAuthCookie {
-                content
-            } else {
-                loginPrompt
+        VStack(spacing: 0) {
+            #if os(iOS)
+            // Big title + avatar on the 24pt content edge (see
+            // PageTitleHeader): the system large title's frame starts
+            // at the nav bar's 16pt margin, ~4pt left of the content.
+            PageTitleHeader(title: "漫游")
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.top, Theme.Layout.pageTopPadding)
+            #endif
+            ZStack {
+                if account.hasAuthCookie {
+                    content
+                } else {
+                    loginPrompt
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        #if os(macOS)
         .navigationTitle("漫游")
+        #endif
         .compatHiddenToolbarBackground()
     }
 

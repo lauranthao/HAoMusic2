@@ -38,10 +38,11 @@ struct IOSLibraryView: View {
             // sections, 10pt between a section header and its content
             // (each header + content pair is wrapped in its own VStack).
             VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
-                // Big title + avatar on the 24pt content edge (see
-                // PageTitleHeader): the system large title's frame starts
-                // at the nav bar's 16pt margin, ~4pt left of the content.
-                PageTitleHeader(title: "我的")
+                // Big title, no avatar: the profile card below already
+                // carries the 72pt avatar (see PageTitleHeader). The
+                // title keeps its height — the row top is the title top,
+                // avatar or not.
+                PageTitleHeader(title: "我的", showAvatar: false)
                     .padding(.horizontal, Theme.Layout.contentInset)
                     .padding(.top, Theme.Layout.pageTopPadding)
 

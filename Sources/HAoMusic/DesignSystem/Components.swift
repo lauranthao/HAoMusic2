@@ -630,29 +630,39 @@ struct AccountAvatarImage: View {
 /// frame — so the big title is this row, not the system one. The page
 /// keeps its `.navigationTitle` + `.inline`, so the small title still
 /// shows in the collapsed bar (and macOS still reads the band title from
+/// (and macOS still reads the band title from
 /// it). The avatar is the same 56pt account avatar as home, and taps to
 /// the same place: the Settings sheet when signed in, the login sheet
-/// when signed out.
+/// when signed out. The row is top-aligned: the title's top edge sits on
+/// the row's top edge, exactly where home's greeting starts — a centred
+/// row put the single-line title ~9pt below the greeting (measured on
+/// chen's phone, 2026-12-01: 我的 top 413px vs 下午好 top 386px). Set
+/// `showAvatar` false on 我的: its profile card below already carries
+/// the 72pt avatar, and the title keeps its height either way — the
+/// row top is the title top, avatar or not.
 struct PageTitleHeader: View {
     let title: String
+    var showAvatar: Bool = true
 
     @EnvironmentObject private var account: AccountStore
     @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @Environment(\.openLogin) private var openLogin
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.component) {
+        HStack(alignment: .top, spacing: Theme.Spacing.component) {
             Text(title)
                 .font(Theme.Typography.pageTitle)
                 .lineLimit(1)
             Spacer()
-            Button(action: onPersonalTap) {
-                AccountAvatarImage(avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) })
+            if showAvatar {
+                Button(action: onPersonalTap) {
+                    AccountAvatarImage(avatarURL: account.profile?.avatarUrl.flatMap { URL(string: $0) })
+                }
+                .buttonStyle(.plain)
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
+                .accessibilityLabel("个人")
             }
-            .buttonStyle(.plain)
-            .frame(width: 56, height: 56)
-            .contentShape(Circle())
-            .accessibilityLabel("个人")
         }
     }
 
