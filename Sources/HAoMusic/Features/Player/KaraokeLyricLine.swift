@@ -450,10 +450,6 @@ private struct KaraokeCharRenderer: TextRenderer {
             context.opacity = 1
         }
     }
-
-    func sizeThatFits(proposal: ProposedViewSize, text: TextProxy) -> CGSize {
-        text.sizeThatFits(proposal)
-    }
 }
 
 @available(iOS 17, macOS 14, *)
