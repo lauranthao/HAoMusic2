@@ -582,6 +582,7 @@ struct HomeGreetingHeader: View {
             .frame(width: 56, height: 56)
             .contentShape(Circle())
             .accessibilityLabel("个人")
+            .contextMenu { AvatarPlatformMenu() }
         }
     }
 }
@@ -612,6 +613,37 @@ struct AccountAvatarImage: View {
             .foregroundStyle(.tertiary)
             .frame(width: 56, height: 56)
             .clipShape(Circle())
+    }
+}
+
+/// Long-press menu on the account avatar: switch platform (chen 2026-12-01).
+/// The avatar sits on every page, so it is the fastest way to switch — no
+/// trip into Settings. `selectProvider` restores the platform's saved
+/// account when there is one, otherwise the platform opens as guest; the
+/// current platform carries the checkmark and tapping it is a no-op.
+/// A failed switch (e.g. a saved session that no longer restores) shows
+/// the error as a toast, the same way the manager reports a double-switch.
+private struct AvatarPlatformMenu: View {
+    @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var manager = MusicAccountManager.shared
+
+    var body: some View {
+        ForEach(MusicProvider.allCases) { provider in
+            Button {
+                Task {
+                    do { try await manager.selectProvider(provider) }
+                    catch { ToastCenter.shared.show(error.localizedDescription) }
+                }
+            } label: {
+                Label {
+                    Text(provider.name)
+                } icon: {
+                    if provider == account.provider {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -657,6 +689,7 @@ struct PageTitleHeader: View {
                 .frame(width: 56, height: 56)
                 .contentShape(Circle())
                 .accessibilityLabel("个人")
+                .contextMenu { AvatarPlatformMenu() }
             }
         }
     }
