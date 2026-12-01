@@ -569,15 +569,18 @@ final class QQMusicAuth: ObservableObject {
 
     static let collectionWriteUnsupportedMessage = "该登录方式不支持收藏/歌单写操作，请用 QQ 音乐 App 扫码登录"
 
-    /// Shows the cookie-import limitation once per login session. Returns true
-    /// when the notice was shown. Later taps in the same session stay silent
-    /// instead of repeating the toast.
+    /// Shows the cookie-import limitation. Returns true when the notice was
+    /// shown. Without `force`, once per login session (login-time paths);
+    /// with `force`, on every call — tap paths pass `force`, because silence
+    /// after the first notice reads as "broken" when the user taps again.
     @discardableResult
-    func showCollectionLimitationNoticeIfNeeded() -> Bool {
+    func showCollectionLimitationNoticeIfNeeded(force: Bool = false) -> Bool {
         guard isLoggedIn, !supportsCollectionWrites else { return false }
-        let accountID = uin
-        guard collectionLimitationNoticeShownFor != accountID else { return false }
-        collectionLimitationNoticeShownFor = accountID
+        if !force {
+            let accountID = uin
+            guard collectionLimitationNoticeShownFor != accountID else { return false }
+            collectionLimitationNoticeShownFor = accountID
+        }
         Task { @MainActor in ToastCenter.shared.show(Self.collectionWriteUnsupportedMessage) }
         return true
     }

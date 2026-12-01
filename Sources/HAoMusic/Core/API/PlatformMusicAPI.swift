@@ -1443,6 +1443,7 @@ extension PlatformMusicAPI {
 
     func subscribeQQAlbum(id: Int, subscribe: Bool) async throws {
         guard provider == .qq, let album = catalog.albums[id], album.source == .qq else { throw MusicProviderError.missingTrack }
+        try requireQQCollectionWrites()
         let ticket = MusicProviderContext.shared.ticket
         try await QQMusicAPI.shared.subscribeAlbum(mid: album.id, subscribe: subscribe)
         try MusicProviderContext.shared.check(ticket)
@@ -1623,8 +1624,20 @@ extension PlatformMusicAPI {
         }
     }
 
+    /// A cookie-imported QQ login can never complete a collection write;
+    /// fail up front with the accurate message instead of halfway with the
+    /// misleading "缺少 QQ 音乐收藏凭证" error (same shape as
+    /// AccountStore.toggleLike). Never blocks a working write: a login that
+    /// can write passes this check.
+    private func requireQQCollectionWrites() throws {
+        if !QQMusicAuth.shared.supportsCollectionWrites {
+            throw ProviderRequestError.unknown(QQMusicAuth.collectionWriteUnsupportedMessage)
+        }
+    }
+
     func createQQPlaylist(name: String, isPrivate: Bool) async throws -> Int {
         guard provider == .qq else { throw MusicProviderError.unsupported }
+        try requireQQCollectionWrites()
         let ticket = MusicProviderContext.shared.ticket
         let item = try await QQMusicAPI.shared.createPlaylist(name: name, isPrivate: isPrivate)
         try MusicProviderContext.shared.check(ticket)
@@ -1635,6 +1648,7 @@ extension PlatformMusicAPI {
 
     func deleteQQPlaylist(id: Int) async throws {
         guard provider == .qq, let item = catalog.playlists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
+        try requireQQCollectionWrites()
         let ticket = MusicProviderContext.shared.ticket
         try await QQMusicAPI.shared.deletePlaylist(tid: item.id)
         try MusicProviderContext.shared.check(ticket)
@@ -1645,6 +1659,7 @@ extension PlatformMusicAPI {
 
     func updateQQPlaylistTracks(id: Int, trackIDs: [Int], adding: Bool) async throws {
         guard provider == .qq, let item = catalog.playlists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
+        try requireQQCollectionWrites()
         let ticket = MusicProviderContext.shared.ticket
         let songs = try trackIDs.map(song)
         if item.id == QQMusicAPI.qqLikedPlaylistID, !adding, let song = songs.first, songs.count == 1, let mid = song.qqMid {
@@ -1666,6 +1681,7 @@ extension PlatformMusicAPI {
     func subscribeQQPlaylist(id: Int, subscribe: Bool) async throws {
         guard provider == .qq, let item = catalog.playlists[id], item.source == .qq, item.isQQRadio != true, !catalog.charts.contains(id), item.id > 0 else { throw MusicProviderError.missingTrack }
         guard item.isOwned != true else { throw ProviderRequestError.unknown("不能收藏自己创建的歌单") }
+        try requireQQCollectionWrites()
         let ticket = MusicProviderContext.shared.ticket
         try await QQMusicAPI.shared.subscribePlaylist(id: item.id, subscribe: subscribe)
         try MusicProviderContext.shared.check(ticket)

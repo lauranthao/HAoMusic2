@@ -99,14 +99,13 @@ extension View {
 
 // MARK: - Section header
 
-/// Home-only type sizes (W1 visual leg): 22pt section titles and 17pt
-/// cover-card titles. Kept as Theme tokens so the sizes stay in one
-/// place; the shared defaults (`sectionTitle` 22pt, `cardTitle` 17pt)
-/// are untouched, so Explore / Search / Library / detail pages do not
-/// move. Only home call sites opt in, via `SectionHeader(largeTitle:)`
+/// Home section titles: 22pt bold (Apple Music section headers).
+/// Same value as the shared `sectionTitle`: every section title in
+/// the app is 22pt bold, home or not — the token stays so the
+/// `largeTitle` branch of SectionHeader keeps one place to read it.
+/// Home cover-card titles are 17pt semibold, via `homeCardTitle`
 /// and `CoverCardBody(titleFont:)`.
 extension Theme.Typography {
-    /// Home section titles: 22pt bold (Apple Music section headers).
     static let homeSectionTitle: Font = .title2.bold()
     /// Home cover-card titles: 17pt semibold.
     static let homeCardTitle: Font = .headline.weight(.semibold)
@@ -116,16 +115,15 @@ struct SectionHeader: View {
     let title: LocalizedStringKey
     var subtitle: String?
     var action: (() -> Void)?
-    /// Home pages use the 22pt bold title; everywhere else keeps the
-    /// 22pt default. Opt-in only — existing call sites pass nothing
-    /// and render exactly as before.
+    /// All section titles are 22pt bold (Apple Music scale), home or
+    /// not. `largeTitle` only enlarges the chevron (15pt vs 13pt).
     var largeTitle: Bool = false
 
     @State private var isHovering = false
 
     private var titleFont: Font {
         largeTitle ? Theme.Typography.homeSectionTitle
-            : Theme.Typography.sectionTitle.weight(.semibold)
+            : Theme.Typography.sectionTitle
     }
 
     var body: some View {

@@ -135,7 +135,7 @@ struct HomeLoginPrompt: View {
     var body: some View {
         VStack(spacing: Theme.Spacing.component) {
             Image(systemName: "person.crop.circle")
-                .font(.system(size: 28, weight: .regular))
+                .font(.system(size: 40, weight: .regular))
                 .foregroundStyle(.tertiary)
             Text(title)
                 .font(Theme.Typography.cardTitle)

@@ -182,7 +182,7 @@ struct FMView: View {
     private var loginPrompt: some View {
         VStack(spacing: Theme.Spacing.component) {
             Image(systemName: "wave.3.right.circle")
-                .font(.system(size: 52, weight: .light))
+                .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.tertiary)
             Text("登录后开启私人漫游")
                 .font(Theme.Typography.cardTitle)

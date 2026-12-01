@@ -248,7 +248,7 @@ struct TrackRow: View {
                 Text(reason)
                     .font(Theme.Typography.badge)
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 5)
+                    .padding(.horizontal, Theme.Spacing.tight)
                     .padding(.vertical, Theme.Spacing.micro)
                     .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.badge))
             }
@@ -338,7 +338,7 @@ struct TrackRow: View {
                 .overlay(alignment: .bottomTrailing) {
                     if hidesLeadingIndex, isCurrent {
                         PlayingIndicator(animating: rowState.indicatorAnimating)
-                            .padding(5)
+                            .padding(Theme.Spacing.tight)
                             .background(
                                 .ultraThinMaterial,
                                 in: RoundedRectangle(cornerRadius: Theme.Spacing.tight, style: .continuous)

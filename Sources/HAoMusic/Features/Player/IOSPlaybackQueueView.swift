@@ -30,7 +30,7 @@ struct IOSPlaybackQueueView: View {
                     } else {
                         VStack(spacing: Theme.Spacing.small) {
                             Image(systemName: "list.bullet")
-                                .font(.system(size: 28, weight: .light))
+                                .font(.system(size: 40, weight: .light))
                             Text("继续播放")
                                 .font(Theme.Typography.secondary.weight(.semibold))
                         }

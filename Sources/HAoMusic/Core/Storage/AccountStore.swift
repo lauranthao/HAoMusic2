@@ -355,10 +355,11 @@ final class AccountStore: ObservableObject {
             return
         }
         // A cookie-imported QQ login can never complete a collection write;
-        // say so once instead of running the full failure chain (and rolling
-        // the optimistic heart back) on every tap.
+        // say so on every tap instead of running the full failure chain (and
+        // rolling the optimistic heart back) — silence after the first notice
+        // reads as "broken" when the user taps again.
         if provider == .qq, !QQMusicAuth.shared.supportsCollectionWrites {
-            QQMusicAuth.shared.showCollectionLimitationNoticeIfNeeded()
+            QQMusicAuth.shared.showCollectionLimitationNoticeIfNeeded(force: true)
             return
         }
         let serialize = provider == .qishui || provider == .qq || provider == .bodian

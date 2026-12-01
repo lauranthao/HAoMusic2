@@ -835,17 +835,20 @@ final class QQMusicAPI {
         quality: ProviderAudioQuality
     ) async throws -> (result: SongURLResult?, refusal: QQPlaybackError?, loginIgnored: Bool) {
         let qqAuth = currentAuth
-        // 详情给出 media_mid 和各档文件大小。缺 media_mid 时必须先等详情；
-        // 已有 media_mid 时与第一档 vkey 并行，只用来跳过后面明确没有文件的档位。
+        // 详情给出 media_mid 和各档文件大小。缺 media_mid 时也别先等详情：
+        // 详情一来一回就挡在第一档 vkey 前面（实测约一个往返），而第一档
+        // vkey 不用等它——songmid 本身就能当 media_mid 用（详情为空时的
+        // 老回落就是这么做的）。详情改成与第一档 vkey 并行跑：第一档按
+        // songmid 请求，第二档起再按详情的 media_mid，并仍用详情跳过后面
+        // 明确没有文件的档位。代价只有一个：第一档的跳过检查没了——详情
+        // 会证明没有文件的档，现在要花一次 vkey 调用才知道；vkey 对无文
+        // 件档的拒绝答复很快，和详情一来一回差不多，常见情形（首选档有
+        // 文件）净省一个往返。已有 media_mid 时和原来一样并行。
         let providedMid = mediaMid?.isEmpty == false ? mediaMid : nil
         var detail: QQSongPlaybackDetail?
         var pendingDetail: Task<QQSongPlaybackDetail?, Never>?
-        if providedMid == nil {
-            detail = await songDetail(songmid: songmid, qqAuth: qqAuth)
-        } else {
-            pendingDetail = Task { await self.songDetail(songmid: songmid, qqAuth: qqAuth) }
-        }
-        let resolvedMediaMid = providedMid ?? detail?.mediaMid ?? songmid
+        pendingDetail = Task { await self.songDetail(songmid: songmid, qqAuth: qqAuth) }
+        var resolvedMediaMid = providedMid ?? songmid
         var attemptedBRs: [String] = []
         var best: SongURLResult?
         var refusal: QQPlaybackError?
@@ -856,6 +859,8 @@ final class QQMusicAPI {
             if !attemptedBRs.isEmpty, let task = pendingDetail {
                 detail = await task.value
                 pendingDetail = nil
+                // 详情可能带回与 songmid 不同的 media_mid；后面的档位用真的。
+                resolvedMediaMid = providedMid ?? detail?.mediaMid ?? songmid
             }
             if detail?.definitelyLacks(br: br) == true { continue }
             attemptedBRs.append(br)
@@ -2601,7 +2606,12 @@ final class QQMusicAPI {
               let library = try await libraryCredential(), library.matchesLogin(credential), !library.encryptedID.isEmpty else {
             throw ProviderRequestError.decoding("QQ Music playlist track update")
         }
-        try await confirmCollection(true) {
+        // The write was already acknowledged (retCode == 0, checked above),
+        // so the mutation is done: reconcile in the background instead of
+        // blocking the tap on a slow server-side read — the same pattern the
+        // like path uses. A slow confirm used to throw "QQ 音乐尚未确认收藏变更"
+        // even though the write had landed.
+        reconcileCollectionInBackground(target: adding) {
             let ids = Set(try await self.ownedSongs(tid: tid, dirID: dirID, limit: .max, credential: library).map(\.id))
             return songIDs.allSatisfy { ids.contains($0) == adding }
         }
