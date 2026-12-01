@@ -281,6 +281,26 @@ final class SearchViewModel: ObservableObject {
     }
 }
 
+/// Search-only section metrics (W4 visual leg), mirroring HomeView's W1
+/// `homeSectionSpacing` and ExploreView's `exploreSectionSpacing`:
+/// 28pt section gaps on iOS; macOS keeps the shared `sectionSpacing`
+/// (34pt), which is already larger. The shared token must not move.
+#if os(iOS)
+private let searchSectionSpacing: CGFloat = 28
+#else
+private let searchSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+#endif
+
+/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
+/// shelves use (`homeCoverShelfHeight`); the shared
+/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
+/// macOS mirrors home (232).
+#if os(iOS)
+private let searchCoverShelfHeight: CGFloat = 224
+#else
+private let searchCoverShelfHeight: CGFloat = 232
+#endif
+
 struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @StateObject private var history = SearchHistory.shared
@@ -377,7 +397,7 @@ struct SearchView: View {
 
     private var mixedResults: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+            VStack(alignment: .leading, spacing: searchSectionSpacing) {
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
 
@@ -399,6 +419,9 @@ struct SearchView: View {
                 }
                 PlayerClearanceSpacer()
             }
+            // Same bottom breathing as the home page (contentInset − 8
+            // below the clearance spacer).
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
     }
 
@@ -420,7 +443,7 @@ struct SearchView: View {
             if !history.records.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                     HStack {
-                        SectionHeader(title: "搜索记录")
+                        SectionHeader(title: "搜索记录", largeTitle: true)
                         Button("清除") { history.clear() }
                             .font(Theme.Typography.body.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -428,7 +451,11 @@ struct SearchView: View {
                     .padding(.horizontal, Theme.Layout.contentInset)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: Theme.Spacing.control) {
-                            Spacer().frame(width: Theme.Layout.contentInset - 8)
+                            // The spacer compensates the 12pt HStack spacing
+                            // so the first chip lands on the 24pt line, like
+                            // the Explore chips (12 + 12) and the home
+                            // region chips (16 + 8).
+                            Spacer().frame(width: Theme.Layout.contentInset - Theme.Spacing.control)
                             ForEach(history.records, id: \.self) { record in
                                 HistoryChip(record: record,
                                             onSearch: { runSearch(record) },
@@ -436,7 +463,7 @@ struct SearchView: View {
                                                 withAnimation(AppAnimation.quick) { history.remove(record) }
                                             })
                             }
-                            Spacer().frame(width: Theme.Layout.contentInset - 8)
+                            Spacer().frame(width: Theme.Layout.contentInset - Theme.Spacing.control)
                         }
                         .padding(.vertical, Theme.Spacing.small)
                     }
@@ -466,7 +493,7 @@ struct SearchView: View {
     /// platform has no real hot-search endpoint, so no block at all.
     private var hotSearchSection: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "热门搜索")
+            SectionHeader(title: "热门搜索", largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             VStack(spacing: 0) {
                 ForEach(Array(model.hotWords.enumerated()), id: \.offset) { index, word in
@@ -507,7 +534,7 @@ struct SearchView: View {
         Group {
             if !model.suggestions.isEmpty, currentEmpty {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "搜索建议")
+                    SectionHeader(title: "搜索建议", largeTitle: true)
                         .padding(.horizontal, Theme.Layout.contentInset)
                     VStack(spacing: 0) {
                         ForEach(Array(model.suggestions.enumerated()), id: \.element.id) { index, suggestion in
@@ -584,26 +611,26 @@ struct SearchView: View {
         case .all:
             if !model.songs.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: "单曲") {
-                        model.tab = .songs
-                    }
+                    // No trailing closure with largeTitle: the action must
+                    // be explicit (see the W1 memberwise-init lesson).
+                    SectionHeader(title: "单曲", action: { model.tab = .songs }, largeTitle: true)
                     .padding(.horizontal, Theme.Layout.contentInset)
                     TrackListView(tracks: Array(model.songs.prefix(6)))
                         .padding(.horizontal, Theme.Layout.contentInset - 10)
                 }
             }
             if !model.artists.isEmpty {
-                Shelf(title: "歌手", seeAll: { model.tab = .artists }, rowHeight: Theme.Layout.artistShelfHeight) {
+                Shelf(title: "歌手", seeAll: { model.tab = .artists }, largeTitle: true, rowHeight: Theme.Layout.artistShelfHeight) {
                     artistCards(model.artists.prefix(8))
                 }
             }
             if !model.albums.isEmpty {
-                Shelf(title: "专辑", seeAll: { model.tab = .albums }, rowHeight: Theme.Layout.coverShelfHeight) {
+                Shelf(title: "专辑", seeAll: { model.tab = .albums }, largeTitle: true, rowHeight: searchCoverShelfHeight) {
                     albumCards(model.albums.prefix(8))
                 }
             }
             if !model.playlists.isEmpty {
-                Shelf(title: "歌单", seeAll: { model.tab = .playlists }, rowHeight: Theme.Layout.coverShelfHeight) {
+                Shelf(title: "歌单", seeAll: { model.tab = .playlists }, largeTitle: true, rowHeight: searchCoverShelfHeight) {
                     playlistCards(model.playlists.prefix(8))
                 }
             }
@@ -643,7 +670,7 @@ struct SearchView: View {
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                     Text(artist.name)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
@@ -659,7 +686,9 @@ struct SearchView: View {
                 CoverCardBody(
                     coverURL: album.picUrl?.resizedImageURL(384),
                     title: album.name,
-                    subtitle: album.artistName
+                    subtitle: album.artistName,
+                    titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                    titleFont: Theme.Typography.homeCardTitle
                 )
             }
             .buttonStyle(.plain)
@@ -672,7 +701,9 @@ struct SearchView: View {
                 CoverCardBody(
                     coverURL: playlist.coverURL?.resizedImageURL(384),
                     title: playlist.name,
-                    playCount: playlist.playCount
+                    playCount: playlist.playCount,
+                    titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                    titleFont: Theme.Typography.homeCardTitle
                 )
             }
             .buttonStyle(.plain)

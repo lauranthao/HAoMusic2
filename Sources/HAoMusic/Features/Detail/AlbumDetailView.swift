@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// Detail-page section gap (W4 visual leg): 28pt between sections on
+/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
+/// (34pt). The shared token must not move.
+#if os(iOS)
+private let detailSectionSpacing: CGFloat = 28
+#else
+private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+#endif
+
+/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
+/// shelves use (`homeCoverShelfHeight`); the shared
+/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
+/// macOS mirrors home (232).
+#if os(iOS)
+private let detailCoverShelfHeight: CGFloat = 224
+#else
+private let detailCoverShelfHeight: CGFloat = 232
+#endif
+
 struct AlbumDetailView: View {
     let albumID: Int
 
@@ -64,7 +83,7 @@ struct AlbumDetailView: View {
     }
 
     private var onlineContent: some View {
-        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: Theme.Spacing.group) {
+        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: detailSectionSpacing) {
             if let album {
                 if isCompact {
                     compactHeader(album)
@@ -96,46 +115,54 @@ struct AlbumDetailView: View {
         } rows: { layout in
             TrackListView(tracks: displayedTracks, style: .albumTrack, source: .album(albumID),
                           context: album.map { .album(id: albumID, name: $0.name) }, layout: layout)
-                .padding(.horizontal, isCompact ? 6 : Theme.Layout.trackListInset)
+                .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
-            VStack(alignment: .leading, spacing: isCompact ? Theme.Spacing.component : Theme.Spacing.section) {
-                if !isLoading, errorMessage == nil {
-                    if tracks.isEmpty {
-                        Text("专辑暂无歌曲")
-                            .font(Theme.Typography.secondary)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Theme.Layout.emptyStateInset)
-                    } else if displayedTracks.isEmpty {
-                        Text("没有匹配的歌曲")
-                            .font(Theme.Typography.secondary)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Theme.Layout.emptyStateInset)
+            // Outer 16pt is the bottom gap (home's contentInset − 8);
+            // inner 28pt is the section gap, like home / Explore.
+            VStack(alignment: .leading, spacing: Theme.Layout.contentInset - 8) {
+                VStack(alignment: .leading, spacing: detailSectionSpacing) {
+                    if !isLoading, errorMessage == nil {
+                        if tracks.isEmpty {
+                            Text("专辑暂无歌曲")
+                                .font(Theme.Typography.secondary)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, Theme.Layout.emptyStateInset)
+                        } else if displayedTracks.isEmpty {
+                            Text("没有匹配的歌曲")
+                                .font(Theme.Typography.secondary)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, Theme.Layout.emptyStateInset)
+                        }
                     }
-                }
-                if !otherAlbums.isEmpty {
-                    SectionHeader(title: "该歌手的其他专辑")
-                        .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
-                        .padding(.top, Theme.Spacing.control)
+                    if !otherAlbums.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                            SectionHeader(title: "该歌手的其他专辑", largeTitle: true)
+                                .padding(.horizontal, Theme.Layout.contentInset)
 
-                    SectionShelfScroll(edgeInset: isCompact ? Theme.Spacing.component : Theme.Layout.contentInset,
-                                       rowHeight: Theme.Layout.coverShelfHeight) {
-                        ForEach(Array(otherAlbums.enumerated()), id: \.element.id) { index, item in
-                            NavigationLink(value: Destination.album(item.id)) {
-                                CoverCardBody(
-                                    coverURL: item.picUrl?.resizedImageURL(512),
-                                    title: item.name,
-                                    subtitle: Formatters.date(fromMS: item.publishTime)
-                                )
+                            SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
+                                               rowHeight: detailCoverShelfHeight) {
+                                ForEach(Array(otherAlbums.enumerated()), id: \.element.id) { index, item in
+                                    NavigationLink(value: Destination.album(item.id)) {
+                                        CoverCardBody(
+                                            coverURL: item.picUrl?.resizedImageURL(512),
+                                            title: item.name,
+                                            subtitle: Formatters.date(fromMS: item.publishTime),
+                                            titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                                            titleFont: Theme.Typography.homeCardTitle
+                                        )
+                                    }
+                                    .buttonStyle(.interactiveCard)
+                                    .staggeredAppearance(index: index, id: "album-other-\(item.id)")
+                                }
                             }
-                            .buttonStyle(.interactiveCard)
-                            .staggeredAppearance(index: index, id: "album-other-\(item.id)")
                         }
                     }
                 }
                 PlayerClearanceSpacer()
             }
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         #if os(macOS)
         .navigationTitle(album?.name ?? String(localized: "专辑"))

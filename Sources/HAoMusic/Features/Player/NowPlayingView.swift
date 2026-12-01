@@ -307,8 +307,10 @@ struct NowPlayingView: View {
                 .opacity(artworkGradientOpacity)
                 // Deepen the artwork tint at the call site: the palette
                 // itself (ArtworkPalette.swift) is untouched, the
-                // saturation lift lives here.
-                .saturation(1.2)
+                // saturation lift lives here. Round 2: stronger still —
+                // the backdrop should read as the cover's colour, not a
+                // grey wash.
+                .saturation(1.35)
             RadialGradient(
                 colors: [.primary.opacity(0.12), .clear],
                 center: .topLeading, startRadius: 0, endRadius: 700
@@ -357,10 +359,10 @@ struct NowPlayingView: View {
                         colors: [colors.primary, colors.secondary],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     )
-                    orb(colors.primary, diameter: span * 1.2, opacity: 0.85,
+                    orb(colors.primary, diameter: span * 1.2, opacity: 0.95,
                         base: CGPoint(x: geo.size.width * 0.22, y: geo.size.height * 0.20),
                         drift: CGVector(dx: 44, dy: -34), duration: 21)
-                    orb(colors.secondary, diameter: span * 1.05, opacity: 0.8,
+                    orb(colors.secondary, diameter: span * 1.05, opacity: 0.9,
                         base: CGPoint(x: geo.size.width * 0.82, y: geo.size.height * 0.78),
                         drift: CGVector(dx: -52, dy: 38), duration: 27)
                     orb(.white, diameter: span * 0.5, opacity: 0.08,
@@ -518,12 +520,12 @@ struct NowPlayingView: View {
             }
             .accessibilityLabel(showQueueOnMobile ? "关闭播放队列" : "显示播放队列")
 
-            RoutePickerButton(diameter: 40, glyphSize: 16)
+            RoutePickerButton(diameter: 44, glyphSize: 18)
 
             // The EQ button used to sit in this row; the reference design moved
-            // it into the "..." menu instead (chen 2026-11-26). 40pt to
+            // it into the "..." menu instead (chen 2026-11-26). 44pt to
             // match the row's other round buttons.
-            soundEffectsMenu(diameter: 40)
+            soundEffectsMenu(diameter: 44)
         }
     }
 
@@ -534,7 +536,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -545,7 +547,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: Theme.Typography.secondary,
+                        font: .system(size: 17),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -573,9 +575,9 @@ struct NowPlayingView: View {
                     Task { await account.toggleLike(trackID: track.id) }
                 } label: {
                     Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(liked ? Theme.accent : .white.opacity(0.85))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
@@ -657,7 +659,11 @@ struct NowPlayingView: View {
     }
 
     private func vinylCompactLayout(size: CGSize) -> some View {
-        let discDimension = min(size.width - 32, size.height * 0.40, 320)
+        // Round 2: the 320 cap bound on every tall phone (390×844 was
+        // 320). Cap 360: 390 → 337.6 (+17.6, height-bound), 402 → 349.6
+        // (+29.6), 430 → 360 (+40); SE 375×667 stays 266.8 (height-bound,
+        // unchanged).
+        let discDimension = min(size.width - 32, size.height * 0.40, 360)
         let showsVinyl = !showLyricsOnMobile && !showQueueOnMobile
 
         return VStack(spacing: 0) {
@@ -770,7 +776,19 @@ struct NowPlayingView: View {
     }
 
     private func classicCompactLayout(size: CGSize) -> some View {
-        let artworkDim = min(size.width * 0.78, size.height * 0.42, 340)
+        // Cover, round 2: width-driven, not height-capped. The round-1
+        // formula min(width × 0.78, height × 0.42, 340) only grew the
+        // 390pt cover 300 → 304.2pt — the 340 cap and the 0.78 factor
+        // both bound before the width did. Now the cover takes the full
+        // column (width − 32, the 16pt side padding) up to a 380 cap,
+        // and the height term only guards short screens: height − 416
+        // is the ~416pt the rest of the stack needs (44 header spacer +
+        // title/artist + MiniLyrics strip + scrubber + transport +
+        // paddings), while the old height × 0.42 stays as a floor so a
+        // short screen never shrinks below today's cover.
+        // 390×844 → 358 (+53.8); 402×874 → 370 (+56.4);
+        // 430×932 → 380 (+44.6); SE 375×667 → 280.1 (unchanged).
+        let artworkDim = min(size.width - 32, max(size.height * 0.42, size.height - 416), 380)
         return VStack(spacing: Theme.Spacing.component) {
             Spacer().frame(height: 44)
             if showLyricsOnMobile {
@@ -814,9 +832,11 @@ struct NowPlayingView: View {
                     removal: reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
                 ))
             }
+            // The scrubber sits on the same 16pt column line as the cover,
+            // the title and the transport — like the immersive mode. The
+            // extra 24pt inset left it narrower than the cover.
             VStack(spacing: Theme.Spacing.component) {
                 NowPlayingScrubber()
-                    .padding(.horizontal, Theme.Spacing.group)
                 controls()
             }
             .padding(.bottom, Theme.Spacing.group)
@@ -835,8 +855,20 @@ struct NowPlayingView: View {
             - NowPlayingPresentationMetrics.immersiveHeaderTopInset
             - ImmersiveArtworkTransition.compactArtworkDimension
             - 12 // header bottom padding
-            - 212 // scrubber + transport + utility row + paddings
-        let artworkDimension = min(size.width - 32, middleHeight - 80 - 12 - 16, 340)
+            - 212 // scrubber + transport + utility row + paddings.
+                  // Round 2: the controls actually grew to 222 (transport
+                  // 80 + secondary row 52), but the reserve stays 212 —
+                  // raising it would shrink the SE cover 245 → 235. The
+                  // 10pt is absorbed by the middle region's flexible
+                  // spacers (SE: cover stays 245, MiniLyrics ±5.5pt soft
+                  // overflow inside the 12/16pt gaps, controls on-screen).
+        // Round 2: the 340 cap bound on every tall phone. Cap 380:
+        // 390×844 → 358 (+18, width-bound), 402×874 → 370 (+30),
+        // 430×932 → 380 (+40); SE 375×667 stays 245 (height-bound).
+        // The max(0, …) keeps a short landscape screen from proposing a
+        // negative cover (pre-existing: the old formula went negative
+        // there too); the header, lyrics and controls still lay out.
+        let artworkDimension = max(0, min(size.width - 32, middleHeight - 80 - 12 - 16, 380))
         let showsExpandedArtwork = !showLyricsOnMobile && !showQueueOnMobile
 
         return VStack(spacing: 0) {
@@ -1019,7 +1051,10 @@ struct NowPlayingView: View {
 
     private func minimalCompactLayout(size: CGSize) -> some View {
         let contentWidth = max(size.width - 32, 0)
-        let artworkDimension = min(contentWidth, size.height * 0.48, 378)
+        // Round 2: cap 378 → 398. 390/402 were already width-bound
+        // (358/370, unchanged); 430×932 → 398 (+20, full column);
+        // SE 375×667 stays 320.2 (height-bound, unchanged).
+        let artworkDimension = min(contentWidth, size.height * 0.48, 398)
 
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -1094,15 +1129,16 @@ struct NowPlayingView: View {
                     .accessibilityHidden(!showLyricsOnMobile)
             }
             .frame(height: 44)
+            // No extra inset: the scrubber and the transport sit on the
+            // same 16pt column line as the cover, like the classic and
+            // immersive modes.
             NowPlayingScrubber()
-                .padding(.horizontal, 2)
                 .padding(.top, 20)
             MinimalTransportControls(
                 backdrop: colors,
                 showQueue: $showQueueOnMobile,
                 onOpenDestination: onOpenDestination
             )
-                .padding(.horizontal, 2)
         }
         .accessibilityIdentifier("immersiveControls")
     }
@@ -1207,7 +1243,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -1218,7 +1254,7 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: Theme.Typography.secondary,
+                        font: .system(size: 17),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -1299,7 +1335,7 @@ struct NowPlayingView: View {
                     let liked = account.isLiked(track.id)
                     circleButton(
                         icon: liked ? "heart.fill" : "heart",
-                        size: 20, tint: liked ? Theme.accent : nil
+                        size: 22, tint: liked ? Theme.accent : nil
                     ) {
                         Task { await account.toggleLike(trackID: track.id) }
                     }
@@ -1312,7 +1348,7 @@ struct NowPlayingView: View {
             #endif
 
             if player.isFMMode {
-                circleButton(icon: "trash", size: 16) {
+                circleButton(icon: "trash", size: 18, diameter: 48) {
                     player.fmTrash()
                 }
                 .accessibilityLabel("不喜欢")
@@ -1324,7 +1360,7 @@ struct NowPlayingView: View {
                 // behaviour there — as it does on iOS, which has no AutoMix at
                 // all. Only the three values below differ per platform.
                 circleButton(
-                    icon: queueOrderIcon, size: 16,
+                    icon: queueOrderIcon, size: 18, diameter: 48,
                     tint: queueOrderIsActive ? Theme.accent : nil,
                     action: cycleQueueOrder
                 )
@@ -1335,7 +1371,7 @@ struct NowPlayingView: View {
                 .accessibilityAddTraits(player.shuffleEnabled ? .isSelected : [])
                 #endif
                 .frame(maxWidth: .infinity)
-                circleButton(icon: "backward.fill", size: 28, diameter: 64) {
+                circleButton(icon: "backward.fill", size: 30, diameter: 72) {
                     player.previous()
                 }
                 .accessibilityLabel("上一首")
@@ -1345,13 +1381,13 @@ struct NowPlayingView: View {
             playPauseButton()
                 .frame(maxWidth: .infinity)
 
-            circleButton(icon: "forward.fill", size: 28, diameter: 64) {
+            circleButton(icon: "forward.fill", size: 30, diameter: 72) {
                 player.next()
             }
             .accessibilityLabel("下一首")
             .frame(maxWidth: .infinity)
 
-            RoutePickerButton(diameter: 44, glyphSize: 18)
+            RoutePickerButton(diameter: 48, glyphSize: 20)
                 .frame(maxWidth: .infinity)
 
             if player.isFMMode {
@@ -1363,7 +1399,7 @@ struct NowPlayingView: View {
             } else {
                 circleButton(
                     icon: player.repeatMode == .one ? "repeat.1" : "repeat",
-                    size: 16,
+                    size: 18, diameter: 48,
                     tint: player.repeatMode != .off ? Theme.accent : nil
                 ) {
                     player.cycleRepeatMode()
@@ -1377,8 +1413,8 @@ struct NowPlayingView: View {
     }
 
     /// The one transport's play/pause: a bare white triangle, no circle,
-    /// matching `CompactTransportControls` (40pt glyph, 72pt target).
-    private func playPauseButton(diameter: CGFloat = 72, glyphSize: CGFloat = 40) -> some View {
+    /// matching `CompactTransportControls` (44pt glyph, 80pt target).
+    private func playPauseButton(diameter: CGFloat = 80, glyphSize: CGFloat = 44) -> some View {
         Button {
             player.togglePlayPause()
         } label: {
@@ -1503,7 +1539,7 @@ struct NowPlayingView: View {
                 GeometryReader { geo in
                     ScrollView(showsIndicators: false) {
                         LazyVStack(alignment: karaoke ? .center : .leading,
-                                   spacing: karaoke ? 24 : 30) {
+                                   spacing: karaoke ? 26 : 32) {
                             Color.clear.frame(height: geo.size.height / 2)
                             ForEach(lyrics.lines) { line in
                                 Group {
@@ -1601,17 +1637,17 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 17 : 15, weight: .medium))
+                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
                 LyricMainText(
                     line: line, isActive: isActive,
-                    size: isActive ? 30 : 22, weight: isActive ? .bold : .semibold,
+                    size: isActive ? 32 : 24, weight: isActive ? .bold : .semibold,
                     verbatim: settings.verbatimLyrics
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
+                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
             }
@@ -1640,19 +1676,19 @@ struct NowPlayingView: View {
             VStack(spacing: Theme.Spacing.small) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 17 : 15, weight: .medium))
+                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
                 LyricMainText(
                     line: line, isActive: isActive,
-                    size: isActive ? 36 : 22,
+                    size: isActive ? 38 : 24,
                     weight: isActive ? .bold : .medium,
                     verbatim: settings.verbatimLyrics,
                     alignment: .center
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
+                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
             }
@@ -1693,7 +1729,7 @@ private struct NowPlayingQualityBadge: View {
 }
 
 /// The title row's heart, shared by the immersive header and the
-/// classic/regular title row so the two never drift apart: 18pt medium
+/// classic/regular title row so the two never drift apart: 20pt medium
 /// glyph, accent when liked, 44pt target.
 private struct TrackFavoriteButton: View {
     let track: Track
@@ -1706,7 +1742,7 @@ private struct TrackFavoriteButton: View {
             Task { await account.toggleLike(trackID: track.id) }
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
                 .frame(width: 44, height: 44)
         }
@@ -1904,7 +1940,7 @@ private struct IOSImmersiveLyricsColumn: View {
                     // viewport above and below the lines.
                     GeometryReader { geo in
                         ScrollView(showsIndicators: false) {
-                            LazyVStack(alignment: .leading, spacing: 30) {
+                            LazyVStack(alignment: .leading, spacing: 32) {
                                 Color.clear.frame(height: geo.size.height / 2)
                                 ForEach(lyrics.lines) { line in
                                     lyricLine(
@@ -2016,21 +2052,21 @@ private struct IOSImmersiveLyricsColumn: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 17 : 15, weight: .medium))
+                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
 
                 LyricMainText(
                     line: line,
                     isActive: isActive,
-                    size: isActive ? 30 : 22,
+                    size: isActive ? 32 : 24,
                     weight: isActive ? .bold : .semibold,
                     verbatim: settings.verbatimLyrics
                 )
 
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 18 : 16, weight: .medium))
+                        .font(.system(size: isActive ? 19 : 17, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                 }
             }
@@ -2105,7 +2141,7 @@ private struct CompactTrackHeader: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack(spacing: 6) {
                     Text(player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if player.currentTrack?.fee == 1 {
@@ -2116,7 +2152,7 @@ private struct CompactTrackHeader: View {
                 if let track = player.currentTrack {
                     NowPlayingTrackDestinationLinks(
                         track: track,
-                        font: Theme.Typography.secondary,
+                        font: .system(size: 17),
                         color: .white.opacity(0.8),
                         onOpenDestination: onOpenDestination
                     )
@@ -2155,23 +2191,23 @@ private struct CompactTransportControls: View {
         HStack(spacing: 0) {
             Button(action: player.isFMMode ? player.fmTrash : player.previous) {
                 Image(systemName: player.isFMMode ? "trash" : "backward.fill")
-                    .font(.system(size: 28, weight: .semibold))
-                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .font(.system(size: 30, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 72)
             }
             .accessibilityLabel(player.isFMMode ? "不喜欢" : "上一首")
 
             Button(action: player.togglePlayPause) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 40, weight: .bold))
+                    .font(.system(size: 44, weight: .bold))
                     .contentTransition(.opacity)
-                    .frame(maxWidth: .infinity, minHeight: 72)
+                    .frame(maxWidth: .infinity, minHeight: 80)
             }
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
             Button(action: player.next) {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 28, weight: .semibold))
-                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .font(.system(size: 30, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 72)
             }
             .accessibilityLabel("下一首")
         }
@@ -2197,7 +2233,7 @@ private struct CompactSecondaryControls: View {
                 isActive: showsLyrics && !showsQueue
             ) { onToggleLyrics() }
 
-            RoutePickerButton(diameter: 44, glyphSize: 18, background: .clear)
+            RoutePickerButton(diameter: 48, glyphSize: 20, background: .clear)
                 .frame(maxWidth: .infinity)
 
             secondaryButton(
@@ -2216,9 +2252,9 @@ private struct CompactSecondaryControls: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
+                .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(isActive ? Theme.accent : .white.opacity(0.8))
-                .frame(width: 48, height: 48)
+                .frame(width: 52, height: 52)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.pressable)
@@ -2411,7 +2447,7 @@ private struct IOSMinimalLyricsColumn: View {
                 if let lyrics = player.lyrics, !lyrics.isEmpty {
                     ScrollViewReader { proxy in
                         ScrollView(showsIndicators: false) {
-                            LazyVStack(alignment: .leading, spacing: 8) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
                                 Color.clear.frame(height: geometry.size.height / 2)
                                 ForEach(lyrics.lines) { line in
                                     lyricLine(
@@ -2524,21 +2560,21 @@ private struct IOSMinimalLyricsColumn: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 15 : 13, weight: .medium))
+                        .font(.system(size: isActive ? 16 : 14, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 LyricMainText(
                     line: line, isActive: isActive,
-                    size: isActive ? 20 : 18, weight: .bold,
+                    size: isActive ? 22 : 20, weight: .bold,
                     verbatim: settings.verbatimLyrics
                 )
                     .fixedSize(horizontal: false, vertical: true)
 
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 15 : 13, weight: .medium))
+                        .font(.system(size: isActive ? 16 : 14, weight: .medium))
                         .foregroundStyle(.white.opacity(isActive ? 0.75 : 0.45))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2610,7 +2646,7 @@ private struct MinimalTrackInfoRow: View {
         VStack(alignment: alignment, spacing: Theme.Spacing.tight) {
             HStack(spacing: 6) {
                 Text(player.currentTrack?.name ?? "")
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if player.currentTrack?.fee == 1 {
@@ -2621,7 +2657,7 @@ private struct MinimalTrackInfoRow: View {
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
-                    font: Theme.Typography.secondary,
+                    font: .system(size: 17),
                     color: .white.opacity(0.8),
                     onOpenDestination: onOpenDestination
                 )
@@ -2643,7 +2679,7 @@ private struct MinimalTrackInfoRow: View {
             Task { await account.toggleLike(trackID: track.id) }
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
                 .frame(width: 44, height: 44)
         }
@@ -2843,10 +2879,10 @@ struct NowPlayingScrubber: View {
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(.white.opacity(0.25))
-                        .frame(height: 4)
+                        .frame(height: 5)
                     Capsule()
                         .fill(.white)
-                        .frame(width: max(4, width * fraction), height: 4)
+                        .frame(width: max(5, width * fraction), height: 5)
                     Circle()
                         .fill(.white)
                         .frame(width: thumbDiameter, height: thumbDiameter)
@@ -2899,7 +2935,7 @@ struct NowPlayingScrubber: View {
     }
 
     private var thumbDiameter: CGFloat {
-        isDragging ? 13 : (isHovering ? 11 : 9)
+        isDragging ? 14 : (isHovering ? 12 : 11)
     }
 }
 

@@ -188,7 +188,9 @@ private struct HomeToplistPreview: View, Equatable {
                             }
                             Spacer()
                         }
-                        .padding(.horizontal, Theme.Spacing.small)
+                        // Same 10pt row inset as the real TrackRow, so the
+                        // skeleton artwork lands on the same line.
+                        .padding(.horizontal, Theme.Layout.trackRowHorizontalInset)
                         .frame(height: rowHeight)
                     }
                 }

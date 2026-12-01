@@ -11,6 +11,16 @@ struct HomeDiscoverySections: View {
     let onLogin: () -> Void
     let playPlaylist: (Int) -> Void
 
+    /// Home-size cover shelf (W1): 160pt cards + 20pt titles need 224pt
+    /// rows on iOS; the shared `Theme.Layout.coverShelfHeight` (218) only
+    /// fits 17pt titles. Mirrors HomeView.homeCoverShelfHeight — same
+    /// numbers, kept local because the shared token must not move.
+    #if os(iOS)
+    private static let homeCoverShelfHeight: CGFloat = 224
+    #else
+    private static let homeCoverShelfHeight: CGFloat = 232
+    #endif
+
     var body: some View {
         ForEach(provider.homeDiscoverySlots, id: \.self) { slot in
             section(slot)
@@ -30,7 +40,7 @@ struct HomeDiscoverySections: View {
             }
         } else if model.failedSlots.contains(slot) {
             VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                SectionHeader(title: LocalizedStringKey(slot.title))
+                SectionHeader(title: LocalizedStringKey(slot.title), largeTitle: true)
                     .padding(.horizontal, Theme.Layout.contentInset)
                 ShelfErrorRow(message: String(localized: "网络连接失败")) { Task { await model.load(loggedIn: isLoggedIn, force: true) } }
             }
@@ -38,12 +48,14 @@ struct HomeDiscoverySections: View {
             switch slot {
             case .trending, .regional, .encounterSongs, .similarSongs:
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: LocalizedStringKey(slot.title))
+                    SectionHeader(title: LocalizedStringKey(slot.title), largeTitle: true)
                         .padding(.horizontal, Theme.Layout.contentInset)
                     SongRowsSkeleton()
                 }
             default:
-                SkeletonShelf()
+                // Title bar matches the real 28pt section-title line
+                // (≈ 34), so the shelf does not jump when it lands.
+                SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
                     .padding(.horizontal, Theme.Layout.contentInset)
             }
         } else {
@@ -53,13 +65,13 @@ struct HomeDiscoverySections: View {
             // provider.homeDiscoverySlots.
             if slot.showsSongRows {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: LocalizedStringKey(slot.title))
+                    SectionHeader(title: LocalizedStringKey(slot.title), largeTitle: true)
                         .padding(.horizontal, Theme.Layout.contentInset)
                     ShelfEmptyRow(title: "暂无歌曲")
                 }
             } else {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                    SectionHeader(title: LocalizedStringKey(slot.title))
+                    SectionHeader(title: LocalizedStringKey(slot.title), largeTitle: true)
                         .padding(.horizontal, Theme.Layout.contentInset)
                     EmptyStateView(icon: slot == .radios ? "radio" : "music.note.list",
                                    title: LocalizedStringKey(slot == .radios ? "暂无电台" : "暂无歌单"))
@@ -70,7 +82,7 @@ struct HomeDiscoverySections: View {
     }
 
     private func playlistShelf(title: String, lists: [PlaylistSummary]) -> some View {
-        Shelf(title: LocalizedStringKey(title), rowHeight: Theme.Layout.coverShelfHeight) {
+        Shelf(title: LocalizedStringKey(title), largeTitle: true, rowHeight: Self.homeCoverShelfHeight) {
             ForEach(Array(lists.prefix(12).enumerated()), id: \.element.id) { index, playlist in
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     CoverCardBody(
@@ -78,7 +90,8 @@ struct HomeDiscoverySections: View {
                         title: playlist.name,
                         subtitle: playlist.copywriter,
                         playCount: playlist.playCount,
-                        titleLineLimit: Theme.Layout.shelfTitleLineLimit
+                        titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                        titleFont: Theme.Typography.homeCardTitle
                     ) {
                         playPlaylist(playlist.id)
                     }
@@ -98,7 +111,7 @@ struct HomeDiscoverySections: View {
         let width = Platform.screenWidth
         let columnWidth = max(240, (width - Theme.Layout.contentInset * 2) * 0.86)
         return VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: LocalizedStringKey(title))
+            SectionHeader(title: LocalizedStringKey(title), largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             SectionShelfScroll(edgeInset: Theme.Layout.trackListInset) {
                 ForEach(columns.indices, id: \.self) { index in

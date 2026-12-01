@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// Detail-page section gap (W4 visual leg): 28pt between sections on
+/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
+/// (34pt). The shared token must not move.
+#if os(iOS)
+private let detailSectionSpacing: CGFloat = 28
+#else
+private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+#endif
 
 struct PlaylistDetailView: View {
     let playlistID: Int
@@ -49,18 +57,21 @@ struct PlaylistDetailView: View {
     private var isSearching: Bool { TrackSearch.query(model.filter) != nil }
 
     var body: some View {
-        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: Theme.Spacing.group) {
+        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: detailSectionSpacing) {
             headerContent
         } rows: { layout in
             trackList(model.filteredTracks, layout: layout)
-                .padding(.horizontal, isCompact ? 6 : Theme.Layout.trackListInset)
+                .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
-            VStack(spacing: Theme.Spacing.section) {
+            // Same bottom breathing as the home page: a section gap
+            // above the clearance spacer, contentInset − 8 below it.
+            VStack(spacing: detailSectionSpacing) {
                 if let detail = model.detail {
                     playlistStatus(detail)
                 }
                 PlayerClearanceSpacer()
             }
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .id("playlistTop")
         #if os(macOS)
@@ -108,7 +119,7 @@ struct PlaylistDetailView: View {
                     count: model.filteredTracks.count,
                     isSettled: !model.isLoadingMore && model.errorMessage == nil,
                     onClear: { model.filter = "" },
-                    horizontalPadding: isCompact ? Theme.Spacing.component : Theme.Layout.contentInset
+                    horizontalPadding: Theme.Layout.contentInset
                 )
             }
             #endif

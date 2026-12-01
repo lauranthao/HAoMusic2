@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// Detail-page section gap (W4 visual leg): 28pt between sections on
+/// iOS, like home / Explore; macOS keeps the shared `sectionSpacing`
+/// (34pt). The shared token must not move.
+#if os(iOS)
+private let detailSectionSpacing: CGFloat = 28
+#else
+private let detailSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+#endif
+
+/// Cover-shelf row for 20pt card titles (W4): the same 224pt home
+/// shelves use (`homeCoverShelfHeight`); the shared
+/// `Theme.Layout.coverShelfHeight` (218) only fits 17pt titles.
+/// macOS mirrors home (232).
+#if os(iOS)
+private let detailCoverShelfHeight: CGFloat = 224
+#else
+private let detailCoverShelfHeight: CGFloat = 232
+#endif
+
 struct ArtistDetailView: View {
     let artistID: Int
 
@@ -29,8 +48,8 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
-        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: Theme.Spacing.group) {
-            VStack(alignment: .leading, spacing: isCompact ? Theme.Spacing.component : Theme.Spacing.section) {
+        TrackListScrollView(trackIDs: hotSongs.map(\.id), style: .compact, spacing: detailSectionSpacing) {
+            VStack(alignment: .leading, spacing: detailSectionSpacing) {
                 if let artist {
                     if isCompact {
                         compactHeader(artist)
@@ -41,10 +60,10 @@ struct ArtistDetailView: View {
                             .padding(.top, Theme.Spacing.component)
                     }
                     if !hotSongs.isEmpty {
-                        SectionHeader(title: "热门单曲") {
-                            openDestination(.artistSection(artistID, .songs))
-                        }
-                        .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
+                        // No trailing closure with largeTitle: the action
+                        // must be explicit (see the W1 memberwise-init lesson).
+                        SectionHeader(title: "热门单曲", action: { openDestination(.artistSection(artistID, .songs)) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
                     }
                 } else if isLoading {
                     if isCompact {
@@ -65,60 +84,65 @@ struct ArtistDetailView: View {
         } rows: { layout in
             TrackListView(tracks: hotSongs, style: .compact, source: .artist(artistID),
                           context: artist.map { .artist(id: artistID, name: $0.name) }, layout: layout)
-                .padding(.horizontal, isCompact ? 6 : Theme.Layout.trackListInset)
+                .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
-            VStack(alignment: .leading, spacing: isCompact ? Theme.Spacing.component : Theme.Spacing.section) {
-                if !albums.isEmpty {
-                    SectionHeader(title: "专辑") {
-                        openDestination(.artistSection(artistID, .albums))
-                    }
-                    .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
+            // Outer 16pt is the bottom gap (home's contentInset − 8);
+            // inner 28pt is the section gap, like home / Explore.
+            VStack(alignment: .leading, spacing: Theme.Layout.contentInset - 8) {
+                VStack(alignment: .leading, spacing: detailSectionSpacing) {
+                    if !albums.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                            SectionHeader(title: "专辑", action: { openDestination(.artistSection(artistID, .albums)) }, largeTitle: true)
+                                .padding(.horizontal, Theme.Layout.contentInset)
 
-                    SectionShelfScroll(edgeInset: isCompact ? Theme.Spacing.component : Theme.Layout.contentInset,
-                                       rowHeight: Theme.Layout.coverShelfHeight) {
-                        ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
-                            albumCard(album)
-                                .staggeredAppearance(index: index, id: "artist-album-\(album.id)")
+                            SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
+                                               rowHeight: detailCoverShelfHeight) {
+                                ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
+                                    albumCard(album)
+                                        .staggeredAppearance(index: index, id: "artist-album-\(album.id)")
+                                }
+                            }
                         }
                     }
-                }
 
-                if !epsAndSingles.isEmpty {
-                    SectionHeader(title: "EP 与单曲") {
-                        openDestination(.artistSection(artistID, .singles))
-                    }
-                    .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
+                    if !epsAndSingles.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                            SectionHeader(title: "EP 与单曲", action: { openDestination(.artistSection(artistID, .singles)) }, largeTitle: true)
+                                .padding(.horizontal, Theme.Layout.contentInset)
 
-                    SectionShelfScroll(edgeInset: isCompact ? Theme.Spacing.component : Theme.Layout.contentInset,
-                                       rowHeight: Theme.Layout.coverShelfHeight) {
-                        ForEach(Array(epsAndSingles.enumerated()), id: \.element.id) { index, album in
-                            albumCard(album)
-                                .staggeredAppearance(index: index, id: "artist-single-\(album.id)")
+                            SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
+                                               rowHeight: detailCoverShelfHeight) {
+                                ForEach(Array(epsAndSingles.enumerated()), id: \.element.id) { index, album in
+                                    albumCard(album)
+                                        .staggeredAppearance(index: index, id: "artist-single-\(album.id)")
+                                }
+                            }
                         }
                     }
-                }
 
-                if !similar.isEmpty {
-                    SectionHeader(title: "相似歌手") {
-                        openDestination(.artistSection(artistID, .similar))
-                    }
-                    .padding(.horizontal, isCompact ? Theme.Spacing.component : Theme.Layout.contentInset)
+                    if !similar.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                            SectionHeader(title: "相似歌手", action: { openDestination(.artistSection(artistID, .similar)) }, largeTitle: true)
+                                .padding(.horizontal, Theme.Layout.contentInset)
 
-                    SectionShelfScroll(edgeInset: isCompact ? Theme.Spacing.component : Theme.Layout.contentInset,
-                                       rowHeight: Theme.Layout.artistShelfHeight) {
-                        ForEach(Array(similar.enumerated()), id: \.element.id) { index, sim in
-                            SimilarArtistCell(artist: sim)
-                                .staggeredAppearance(index: index, id: "artist-similar-\(sim.id)")
+                            SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
+                                               rowHeight: Theme.Layout.artistShelfHeight) {
+                                ForEach(Array(similar.enumerated()), id: \.element.id) { index, sim in
+                                    SimilarArtistCell(artist: sim)
+                                        .staggeredAppearance(index: index, id: "artist-similar-\(sim.id)")
+                                }
+                            }
                         }
                     }
-                }
 
-                if artist != nil, hotSongs.isEmpty, albums.isEmpty, epsAndSingles.isEmpty, similar.isEmpty {
-                    EmptyStateView(icon: "music.microphone", title: "暂无相关内容")
-                        .frame(minHeight: 200)
+                    if artist != nil, hotSongs.isEmpty, albums.isEmpty, epsAndSingles.isEmpty, similar.isEmpty {
+                        EmptyStateView(icon: "music.microphone", title: "暂无相关内容")
+                            .frame(minHeight: 200)
+                    }
                 }
                 PlayerClearanceSpacer()
             }
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         #if os(macOS)
         .navigationTitle(artist?.name ?? String(localized: "歌手"))
@@ -295,7 +319,9 @@ struct ArtistDetailView: View {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(512),
                 title: album.name,
-                subtitle: album.publishYear
+                subtitle: album.publishYear,
+                titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                titleFont: Theme.Typography.homeCardTitle
             )
         }
         .buttonStyle(.interactiveCard)
@@ -352,18 +378,6 @@ struct ArtistSectionView: View {
     @State private var didLoad = false
     @State private var error: String?
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-
-    private var isCompact: Bool {
-        #if os(iOS)
-        return LayoutSizeClass.isCompact(horizontal: horizontalSizeClass, vertical: verticalSizeClass,
-                                         fallback: UIDevice.current.userInterfaceIdiom == .phone)
-        #else
-        return false
-        #endif
-    }
-
     /// The empty state names what is missing, per section.
     private var emptyState: (icon: String, title: LocalizedStringKey) {
         switch section {
@@ -376,11 +390,11 @@ struct ArtistSectionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            VStack(alignment: .leading, spacing: detailSectionSpacing) {
                 if section == .songs {
                     TrackListView(tracks: songs, style: .compact, source: .artist(artistID),
                                   context: artistName.map { .artist(id: artistID, name: $0) })
-                        .padding(.horizontal, isCompact ? 6 : Theme.Layout.trackListInset)
+                        .padding(.horizontal, Theme.Layout.trackListInset)
                 } else {
                     CardGrid(minWidth: Theme.Layout.cardSize) {
                         if section == .similar {
@@ -394,7 +408,9 @@ struct ArtistSectionView: View {
                                     CoverCardBody(
                                         coverURL: album.picUrl?.resizedImageURL(512),
                                         title: album.name,
-                                        subtitle: album.publishYear
+                                        subtitle: album.publishYear,
+                                        titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                                        titleFont: Theme.Typography.homeCardTitle
                                     )
                                 }
                                 .buttonStyle(.interactiveCard)
@@ -419,7 +435,8 @@ struct ArtistSectionView: View {
                 }
                 PlayerClearanceSpacer()
             }
-            .padding(.top, Theme.Spacing.component)
+            .padding(.top, Theme.Layout.pageTopPadding)
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle(section.title)
         #if os(iOS)
@@ -473,7 +490,7 @@ struct ArtistSectionView: View {
 }
 
 /// One similar-artist cell everywhere (ArtistCard metrics: 128pt circle,
-/// 10pt stack gap, 13pt medium name, hairline stroke).
+/// 10pt stack gap, 15pt medium name, hairline stroke).
 private struct SimilarArtistCell: View {
     let artist: ArtistSummary
 
@@ -485,7 +502,7 @@ private struct SimilarArtistCell: View {
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                 Text(artist.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }

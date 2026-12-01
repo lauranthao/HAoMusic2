@@ -109,15 +109,18 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
             // Greeting placeholder: avatar circle + two text lines, the
             // same shape as HomeGreetingHeader.
-            HStack(spacing: Theme.Spacing.control) {
+            HStack(spacing: Theme.Spacing.component) {
                 SkeletonView(cornerRadius: Theme.Radius.large)
                     .frame(width: 56, height: 56)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    // Bar heights match the real line heights (34pt
+                    // pageTitle ≈ 41, 17pt body ≈ 22) so the page does
+                    // not jump when the greeting lands.
                     SkeletonView(cornerRadius: Theme.Radius.badge)
-                        .frame(width: 120, height: 34)
+                        .frame(width: 120, height: 41)
                     SkeletonView(cornerRadius: Theme.Radius.badge)
-                        .frame(width: 100, height: 20)
+                        .frame(width: 100, height: 22)
                 }
             }
             // Featured card placeholder: the same 300pt footprint as
@@ -132,12 +135,14 @@ struct HomeView: View {
                     }
                 }
             }
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
-            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 28)
+            // Title bar matches the real 28pt section-title line (≈ 34),
+            // so the shelf does not jump when its content lands.
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
+            SkeletonShelf(cardSize: 160, rowHeight: Self.homeCoverShelfHeight, titleHeight: 34)
         }
         .padding(.top, Theme.Layout.pageTopPadding)
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -519,7 +524,9 @@ struct HomeView: View {
                     }
                     Spacer().frame(width: Theme.Layout.contentInset - 8)
                 }
-                .padding(.vertical, 2)
+                // Same 8pt vertical breathing as the Explore / Search
+                // chips rows, so the row is the same height everywhere.
+                .padding(.vertical, Theme.Spacing.small)
             }
             .compatScrollClipDisabled()
             .shelfEdgeClip()

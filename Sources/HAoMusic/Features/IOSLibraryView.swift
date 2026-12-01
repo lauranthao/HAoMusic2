@@ -6,6 +6,11 @@ import UIKit
 #if os(iOS)
 // MARK: - iOS Library View
 
+/// 我的-page section gap (W4 visual leg): 28pt between sections, like
+/// home / Explore. The shared `Theme.Layout.sectionSpacing` (20pt on
+/// iOS) must not move.
+private let librarySectionSpacing: CGFloat = 28
+
 /// 我的 page: a large glass profile card on top, then quick-access
 /// tiles, a recent-plays shelf and list-style created playlists.
 struct IOSLibraryView: View {
@@ -30,7 +35,10 @@ struct IOSLibraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            // One spacing rule, like home / Explore (W4): 28pt between
+            // sections, 10pt between a section header and its content
+            // (each header + content pair is wrapped in its own VStack).
+            VStack(alignment: .leading, spacing: librarySectionSpacing) {
                 if let profile = account.profile {
                     profileCard(profile: profile)
                         .padding(.horizontal, Theme.Layout.contentInset)
@@ -49,19 +57,21 @@ struct IOSLibraryView: View {
                     .padding(.horizontal, Theme.Layout.contentInset)
 
                 if account.hasAuthCookie, MusicProviderContext.shared.current != .qq {
-                    SectionHeader(title: "最近播放") {
-                        openDestination(.recents)
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        // No trailing closure with largeTitle: the action
+                        // must be explicit (see the W1 memberwise-init lesson).
+                        SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
 
-                    if isLoadingRecents {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Theme.Spacing.section)
-                    } else if recentPlays.isEmpty {
-                        ShelfEmptyRow(title: "暂无播放记录")
-                    } else {
-                        recentShelf
+                        if isLoadingRecents {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, Theme.Spacing.section)
+                        } else if recentPlays.isEmpty {
+                            ShelfEmptyRow(title: "暂无播放记录")
+                        } else {
+                            recentShelf
+                        }
                     }
                 }
 
@@ -84,57 +94,57 @@ struct IOSLibraryView: View {
                         .padding(.horizontal, Theme.Layout.contentInset)
                     }
 
-                    HStack {
-                        SectionHeader(title: "创建的歌单") {
-                            openDestination(.librarySection(.createdPlaylists))
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        HStack {
+                            SectionHeader(title: "创建的歌单", action: { openDestination(.librarySection(.createdPlaylists)) }, largeTitle: true)
+                            Spacer()
+                            Button {
+                                showNewPlaylist = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("新建歌单")
                         }
-                        Spacer()
-                        Button {
-                            showNewPlaylist = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .semibold))
-                                .frame(width: 44, height: 44)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+
+                        if phoneCreatedPlaylists.isEmpty {
+                            ShelfEmptyRow(title: "还没有创建歌单")
+                        } else {
+                            createdPlaylistList(phoneCreatedPlaylists)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("新建歌单")
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-
-                    if phoneCreatedPlaylists.isEmpty {
-                        ShelfEmptyRow(title: "还没有创建歌单")
-                    } else {
-                        createdPlaylistList(phoneCreatedPlaylists)
                     }
 
-                    SectionHeader(title: "收藏的歌单") {
-                        openDestination(.librarySection(.subscribedPlaylists))
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    if account.subscribedPlaylists.isEmpty {
-                        ShelfEmptyRow(title: "暂无收藏歌单")
-                    } else {
-                        playlistShelf(account.subscribedPlaylists)
-                    }
-
-                    SectionHeader(title: "收藏的专辑") {
-                        openDestination(.collections(.albums))
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    if account.likedAlbums.isEmpty {
-                        ShelfEmptyRow(title: "还没有收藏专辑")
-                    } else {
-                        albumShelf(account.likedAlbums)
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        SectionHeader(title: "收藏的歌单", action: { openDestination(.librarySection(.subscribedPlaylists)) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
+                        if account.subscribedPlaylists.isEmpty {
+                            ShelfEmptyRow(title: "暂无收藏歌单")
+                        } else {
+                            playlistShelf(account.subscribedPlaylists)
+                        }
                     }
 
-                    SectionHeader(title: "收藏的歌手") {
-                        openDestination(.collections(.artists))
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        SectionHeader(title: "收藏的专辑", action: { openDestination(.collections(.albums)) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
+                        if account.likedAlbums.isEmpty {
+                            ShelfEmptyRow(title: "还没有收藏专辑")
+                        } else {
+                            albumShelf(account.likedAlbums)
+                        }
                     }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    if account.likedArtists.isEmpty {
-                        ShelfEmptyRow(title: "还没有收藏歌手")
-                    } else {
-                        artistShelf(account.likedArtists)
+
+                    VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
+                        SectionHeader(title: "收藏的歌手", action: { openDestination(.collections(.artists)) }, largeTitle: true)
+                            .padding(.horizontal, Theme.Layout.contentInset)
+                        if account.likedArtists.isEmpty {
+                            ShelfEmptyRow(title: "还没有收藏歌手")
+                        } else {
+                            artistShelf(account.likedArtists)
+                        }
                     }
                 }
 
@@ -151,6 +161,9 @@ struct IOSLibraryView: View {
 
                 PlayerClearanceSpacer()
             }
+            // Same bottom breathing as the home page (contentInset − 8
+            // below the clearance spacer).
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .task(id: account.provider.rawValue) {
             await loadRecents()
@@ -364,10 +377,10 @@ struct IOSLibraryView: View {
                         .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 )
             Text(track.name)
-                .font(Theme.Typography.cardTitle)
+                .font(Theme.Typography.homeCardTitle)
                 .lineLimit(1)
             Text(track.artistNames)
-                .font(Theme.Typography.secondary)
+                .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -432,7 +445,9 @@ struct IOSLibraryView: View {
                         CoverCardBody(
                             coverURL: playlist.coverURL?.resizedImageURL(384),
                             title: playlist.name,
-                            playCount: playlist.playCount
+                            playCount: playlist.playCount,
+                            titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                            titleFont: Theme.Typography.homeCardTitle
                         )
                     }
                     .buttonStyle(.interactiveCard)
@@ -450,7 +465,9 @@ struct IOSLibraryView: View {
                         CoverCardBody(
                             coverURL: album.picUrl?.resizedImageURL(384),
                             title: album.name,
-                            subtitle: album.artistName
+                            subtitle: album.artistName,
+                            titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                            titleFont: Theme.Typography.homeCardTitle
                         )
                     }
                     .buttonStyle(.interactiveCard)
@@ -465,16 +482,18 @@ struct IOSLibraryView: View {
             HStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(artists) { artist in
                     NavigationLink(value: Destination.artist(artist.id)) {
-                        VStack(spacing: Theme.Spacing.small) {
+                        // Same cell as the search / similar-artist shelves
+                        // (128pt circle, 10pt stack gap, 15pt name).
+                        VStack(spacing: 10) {
                             CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
-                                .frame(width: 120, height: 120)
+                                .frame(width: 128, height: 128)
                                 .clipShape(Circle())
                                 .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
                             Text(artist.name)
                                 .font(Theme.Typography.secondary.weight(.medium))
                                 .lineLimit(1)
                         }
-                        .frame(width: 120)
+                        .frame(width: 140)
                     }
                     .buttonStyle(.interactiveCard)
                 }
@@ -499,7 +518,10 @@ struct LibrarySectionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+            // Same list rows as the embedded created-playlist list
+            // (56pt artwork, 12pt vertical padding, dividers between
+            // rows), on the same 24pt line as every other page.
+            VStack(alignment: .leading, spacing: 0) {
                 if playlists.isEmpty {
                     Text(section == .createdPlaylists ? String(localized: "还没有创建歌单") : String(localized: "暂无收藏歌单"))
                         .font(Theme.Typography.secondary)
@@ -507,7 +529,7 @@ struct LibrarySectionView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, Theme.Layout.emptyStateInset)
                 } else {
-                    ForEach(playlists) { playlist in
+                    ForEach(Array(playlists.enumerated()), id: \.element.id) { index, playlist in
                         NavigationLink(value: Destination.playlist(playlist.id)) {
                             HStack(spacing: Theme.Spacing.small) {
                                 CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
@@ -533,11 +555,16 @@ struct LibrarySectionView: View {
                             .padding(.vertical, Theme.Spacing.control)
                         }
                         .buttonStyle(.plain)
+                        if index < playlists.count - 1 {
+                            Divider()
+                        }
                     }
                 }
                 PlayerClearanceSpacer()
             }
-            .padding(.horizontal, Theme.Spacing.component)
+            .padding(.horizontal, Theme.Layout.contentInset)
+            .padding(.top, Theme.Layout.pageTopPadding)
+            .padding(.bottom, Theme.Layout.contentInset - 8)
         }
         .navigationTitle(section == .createdPlaylists ? String(localized: "创建的歌单") : String(localized: "收藏的歌单"))
         #if os(iOS)

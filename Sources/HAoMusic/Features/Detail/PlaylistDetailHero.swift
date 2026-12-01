@@ -65,7 +65,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, Theme.Spacing.group)
-                .padding(.horizontal, Theme.Spacing.component)
+                .padding(.horizontal, Theme.Layout.contentInset)
 
             if let subtitle, !subtitle.isEmpty {
                 HStack(spacing: Theme.Spacing.small) {
@@ -88,7 +88,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                 .font(Theme.Typography.secondary)
                 .lineLimit(1)
                 .padding(.top, Theme.Spacing.small)
-                .padding(.horizontal, Theme.Spacing.component)
+                .padding(.horizontal, Theme.Layout.contentInset)
             }
 
             if let metadataText, !metadataText.isEmpty {
@@ -98,7 +98,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .padding(.top, Theme.Spacing.small)
-                    .padding(.horizontal, Theme.Spacing.component)
+                    .padding(.horizontal, Theme.Layout.contentInset)
             }
 
             actions()
@@ -114,17 +114,19 @@ struct PlaylistDetailHero<Actions: View>: View {
                     .accessibilityHidden(true)
             }
 
+            // Bar heights match the real line heights (28pt title ≈ 34,
+            // 15pt secondary ≈ 20) so the hero does not jump when it loads.
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 180, height: 28)
+                .frame(width: 180, height: 34)
                 .padding(.top, Theme.Spacing.group)
                 .padding(.horizontal, Theme.Spacing.component)
 
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 120, height: 14)
+                .frame(width: 120, height: 20)
                 .padding(.top, Theme.Spacing.small)
 
             SkeletonView(cornerRadius: Theme.Radius.badge)
-                .frame(width: 160, height: 14)
+                .frame(width: 160, height: 20)
                 .padding(.top, Theme.Spacing.small)
 
             VStack(spacing: Theme.Spacing.control) {
@@ -379,7 +381,7 @@ struct DetailWideHeader<Actions: View>: View {
                 }
 
                 if let creatorName, !creatorName.isEmpty {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Spacing.small) {
                         if let creatorAvatarURL {
                             CachedAsyncImage(url: creatorAvatarURL.resizedImageURL(48), animated: false)
                                 .frame(width: 18, height: 18)
@@ -537,7 +539,8 @@ struct PlaylistHeader<Hero: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             PlaylistSearchBar(text: $filter, placeholder: placeholder)
-                .padding(.horizontal, Theme.Spacing.component)
+                // Same 24pt line as the rows below and the home hero.
+                .padding(.horizontal, Theme.Layout.contentInset)
                 .padding(.top, Theme.Spacing.small)
             hero()
         }

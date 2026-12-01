@@ -14,16 +14,24 @@ struct QishuiHomeView: View {
     @State private var selectedMode: String?
     @State private var showingLogin = false
 
+    /// Home section spacing (W1): 28pt on iOS; macOS keeps the shared
+    /// value. Mirrors HomeView.homeSectionSpacing.
+    #if os(iOS)
+    private static let homeSectionSpacing: CGFloat = 28
+    #else
+    private static let homeSectionSpacing: CGFloat = Theme.Layout.sectionSpacing
+    #endif
     /// Listening-mode tile size. (Local constants — no Theme token exists
     /// for tile size, same as HomeToplistsSection.maxChartCardWidth.)
-    private static let tileWidth: CGFloat = 104
-    private static let tileHeight: CGFloat = 76
+    /// W1 enlarges them with the rest of the home cards: 104×76 → 120×88.
+    private static let tileWidth: CGFloat = 120
+    private static let tileHeight: CGFloat = 88
     /// SF Symbol size for the tile icon; no Theme icon-size token exists.
-    private static let tileIconSize: CGFloat = 22
+    private static let tileIconSize: CGFloat = 26
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+            LazyVStack(alignment: .leading, spacing: Self.homeSectionSpacing) {
                 listeningModes
 
                 if !charts.toplists.isEmpty {
@@ -53,7 +61,7 @@ struct QishuiHomeView: View {
     /// Listening modes are personal feeds; the server rejects them without a session.
     private var listeningModes: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-            SectionHeader(title: "听歌模式")
+            SectionHeader(title: "听歌模式", largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
             if !account.isLoggedIn {
                 HomeLoginPrompt(title: "听歌模式",
