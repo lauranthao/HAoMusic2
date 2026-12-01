@@ -160,9 +160,11 @@ struct HomeView: View {
                         .frame(width: 100, height: 22)
                 }
             }
-            // Featured card placeholder: the same 300pt footprint as
-            // FeaturedCard; the width matches the real card via the shared
-            // insets, so loading swaps into content without a jump.
+            // Featured card placeholder: the same 340pt footprint as
+            // FeaturedCard (the skeleton reads FeaturedCard.cardHeight,
+            // so it follows the hero height with no separate value to
+            // keep in sync); the width matches the real card via the
+            // shared insets, so loading swaps into content without a jump.
             FeaturedCardSkeleton()
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.component) {
@@ -352,6 +354,13 @@ struct HomeView: View {
                     onOpen: { openDestination(.playlist(playlist.id)) }
                 )
                 .padding(.horizontal, Theme.Layout.contentInset)
+                #if os(iOS)
+                // Hero section gaps are 30pt: the shared sectionSpacing
+                // is 28pt on iOS, so the card carries the extra 2pt
+                // above and below. macOS keeps its 34pt sectionSpacing
+                // token (coordinator call — see W-D report).
+                .padding(.vertical, 30 - Theme.Layout.sectionSpacing)
+                #endif
             }
         }
     }

@@ -267,13 +267,13 @@ struct EmptyStateView: View {
 
 /// Full-width hero card, Apple Music style: the cover fills the whole
 /// card, a bottom gradient carries a large title + subtitle in white,
-/// and a 56pt play button sits bottom-trailing.
+/// and a 48pt play button sits bottom-trailing.
 ///
-/// Width comes from the parent; height is `cardHeight` (300pt). White
+/// Width comes from the parent; height is `cardHeight` (340pt). White
 /// text needs no cover-luminance flip: the gradient runs to black 0.78
 /// at the bottom, so the title stays readable on any cover. No cover
 /// URL falls back to the accent gradient (same fallback as FeatureCard).
-/// The inner play button wins taps inside its 56pt circle; the card
+/// The inner play button wins taps inside its 48pt circle; the card
 /// opens elsewhere.
 struct FeaturedCard: View {
     let coverURL: URL?
@@ -283,10 +283,10 @@ struct FeaturedCard: View {
     let onOpen: () -> Void
 
     /// Full-width hero height.
-    static let cardHeight: CGFloat = 300
-    /// 56pt play button, larger than the 44pt app-wide minimum, so the
+    static let cardHeight: CGFloat = 340
+    /// 48pt play button, larger than the 44pt app-wide minimum, so the
     /// hero's play action reads at a glance.
-    private static let playButtonSize: CGFloat = 56
+    private static let playButtonSize: CGFloat = 48
 
     /// Play glyph proportion from PlayOverlayButton (size × 0.38).
     private var playIconSize: CGFloat { Self.playButtonSize * 0.38 }
@@ -309,13 +309,13 @@ struct FeaturedCard: View {
                 HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
                     VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                         Text(title)
-                            .font(Theme.Typography.pageTitle)
+                            .font(Theme.Typography.detailHeroTitle)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .foregroundStyle(.white)
                         if let subtitle, !subtitle.isEmpty {
                             Text(subtitle)
-                                .font(Theme.Typography.body)
+                                .font(Theme.Typography.secondary)
                                 .lineLimit(2)
                                 .foregroundStyle(.white.opacity(0.9))
                         }
@@ -326,7 +326,7 @@ struct FeaturedCard: View {
                             .font(.system(size: playIconSize, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: Self.playButtonSize, height: Self.playButtonSize)
-                            .background(Theme.accent, in: Circle())
+                            .compatGlass(in: Circle())
                             .shadow(color: Theme.Shadow.elevated.color, radius: Theme.Shadow.elevated.radius, x: Theme.Shadow.elevated.x, y: Theme.Shadow.elevated.y)
                     }
                     .buttonStyle(.pressable)
@@ -335,9 +335,11 @@ struct FeaturedCard: View {
                 .padding(Theme.Spacing.section)
             }
             .frame(height: Self.cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous))
+            // Local 18pt radius: Radius.detail (16) is shared with the
+            // detail Hero, Explore and 汽水首页, so it must not change.
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
             )
             .contentShape(Rectangle())
@@ -346,11 +348,11 @@ struct FeaturedCard: View {
     }
 }
 
-/// Loading placeholder for FeaturedCard: the same 300pt footprint,
+/// Loading placeholder for FeaturedCard: the same 340pt footprint,
 /// width from the parent.
 struct FeaturedCardSkeleton: View {
     var body: some View {
-        SkeletonView(cornerRadius: Theme.Radius.detail)
+        SkeletonView(cornerRadius: 18)
             .frame(height: FeaturedCard.cardHeight)
     }
 }

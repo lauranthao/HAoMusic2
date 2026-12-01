@@ -4,6 +4,51 @@ import UIKit
 #endif
 
 #if os(iOS)
+/// Full-screen cover anchor, published by the player page's classic and
+/// immersive covers: the morph card draws the shared-element cover at
+/// this frame while the card is still growing.
+struct PlayerCoverAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// Morph progress (0 = mini bar, 1 = full-screen page) handed down to
+/// the mini bar so it fades out as the card grows from it.
+private struct MiniPlayerMorphProgressKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var miniPlayerMorphProgress: CGFloat {
+        get { self[MiniPlayerMorphProgressKey.self] }
+        set { self[MiniPlayerMorphProgressKey.self] = newValue }
+    }
+}
+
+/// Whether the player card morph is in progress (0 < progress < 1):
+/// while true, the in-place cover hides and only the overlay cover
+/// shows, so a paused cover never visibly scales from the overlay's
+/// 0.8 rest to the in-place cover's 0.95 during the crossfade.
+private struct IsPlayerMorphingKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var isPlayerMorphing: Bool {
+        get { self[IsPlayerMorphingKey.self] }
+        set { self[IsPlayerMorphingKey.self] = newValue }
+    }
+}
+
+/// Smoothstep used by the morph fades: eases a 0…1 progress into a
+/// 0…1 opacity with zero slope at both ends.
+private func morphSmoothstep(_ x: CGFloat) -> CGFloat {
+    let t = min(max(x, 0), 1)
+    return t * t * (3 - 2 * t)
+}
+
 public struct IOSMainWindow: View {
     @StateObject private var player = PlayerService.shared
     @StateObject private var account = AccountStore.shared
@@ -15,6 +60,7 @@ public struct IOSMainWindow: View {
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
@@ -23,6 +69,13 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+
+    /// Card-morph state (iOS 16/17 phones only): the player page grows
+    /// from the mini bar instead of sliding up in a system cover.
+    /// `morphVisible` mounts the card; `morphProgress` runs 0 (mini bar)
+    /// to 1 (full-screen page).
+    @State private var morphVisible = false
+    @State private var morphProgress: CGFloat = 0
 
     /// Tabs that have been mounted at least once. On iOS 26 and below the
     /// custom tab interface used to mount all five pages at launch, so
@@ -188,17 +241,164 @@ public struct IOSMainWindow: View {
             if #available(iOS 18.0, *) {
                 zoomNowPlayingRoot
             } else {
-                // iOS 16/17 used to slide the page up in place, inside a
-                // ZStack over the tabs. On iOS 17 that transition could stop
-                // part way, leaving the page stuck short of the top (#213), so
-                // these systems use the system cover too. Without the zoom
-                // there is no system swipe to close it, so the page keeps its
-                // own pull-down; what it uncovers is the cover's backdrop.
-                systemNowPlayingRoot(usesSystemInteractiveDismissal: false)
+                // iOS 16/17 has no zoom transition, so the page grows
+                // from the mini bar as a card instead of sliding up in a
+                // system cover: a system cover's own slide used to stop
+                // part way on iOS 17, leaving the page stuck short of the
+                // top (#213), and its opaque background hides the tabs
+                // the card grows out of. Without the zoom there is no
+                // system swipe to close it, so the page keeps its own
+                // pull-down.
+                legacyMorphNowPlayingRoot
             }
         } else {
             systemNowPlayingRoot(usesSystemInteractiveDismissal: true)
         }
+    }
+
+    /// iOS 16/17 phone player: a card that grows from the mini player bar
+    /// into the full-screen page. The background tabs dim (0.32), shrink
+    /// to 0.935 and round to 40; the card itself rounds 15 → 44 (18 on
+    /// wide screens) as it rises from the bar's rect.
+    private var legacyMorphNowPlayingRoot: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                appContent
+                    .environment(\.miniPlayerMorphProgress, morphPhase)
+                    .overlay {
+                        Color.black
+                            .opacity(reduceMotion ? 0 : 0.32 * morphPhase)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                    .mask {
+                        RoundedRectangle(
+                            cornerRadius: reduceMotion ? 0 : 40 * min(morphPhase * 4, 1),
+                            style: .continuous
+                        )
+                        .ignoresSafeArea()
+                    }
+                    .scaleEffect(reduceMotion ? 1 : 1 - 0.065 * morphPhase)
+                    .background(Color.black.ignoresSafeArea())
+                    .allowsHitTesting(!morphVisible)
+                    .accessibilityHidden(morphVisible)
+            }
+            .overlayPreferenceValue(MiniPlayerSurfaceAnchorKey.self) { surfaceAnchor in
+                if morphVisible {
+                    morphCard(proxy: proxy, surfaceAnchor: surfaceAnchor)
+                }
+            }
+            .onChange(of: player.showNowPlaying) { presented in
+                handleMorphPresentationChange(presented)
+            }
+        }
+    }
+
+    /// The morphing card itself: full-screen page content inside a
+    /// rounded rect that rises from the mini bar's rect. The page content
+    /// fades in over the first stretch of the morph; the card itself
+    /// fades in over the first tenth so it never pops.
+    private func morphCard(proxy: GeometryProxy, surfaceAnchor: Anchor<CGRect>?) -> some View {
+        let full = CGRect(origin: .zero, size: proxy.size)
+        let mini = surfaceAnchor.map { proxy[$0] }
+            ?? CGRect(
+                x: 12,
+                y: full.height - proxy.safeAreaInsets.bottom - 62,
+                width: max(0, full.width - 24),
+                height: 56
+            )
+        let phase = morphPhase
+        let cardY = reduceMotion ? 0 : (1 - phase) * mini.minY
+        let endRadius: CGFloat = full.width >= 700 ? 18 : 44
+        let radius = reduceMotion ? 0 : 15 + (endRadius - 15) * min(phase / 0.3, 1)
+        return ZStack {
+            Color.black
+            nowPlayingPresentation(usesSystemInteractiveDismissal: false)
+                .opacity(morphContentOpacity(phase: phase))
+                .overlayPreferenceValue(PlayerCoverAnchorKey.self) { coverAnchor in
+                    morphCoverOverlay(anchor: coverAnchor, phase: phase)
+                }
+        }
+        .environment(\.isPlayerMorphing, morphVisible && morphPhase < 1 && !reduceMotion)
+        .frame(width: full.width, height: full.height)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .shadow(color: .black.opacity(reduceMotion ? 0 : 0.28 * phase), radius: 18, y: -2)
+        .offset(y: cardY)
+        .opacity(morphCardOpacity(phase: phase))
+        .allowsHitTesting(phase > 0)
+    }
+
+    /// Shared-element cover: drawn at the full-screen cover's anchor
+    /// frame while the card is still growing, so the cover flies up from
+    /// the mini bar instead of materialising with the page. Paused it
+    /// rests at 0.8 and springs back to full size on play. It crossfades
+    /// to the in-place cover as the page finishes fading in.
+    @ViewBuilder
+    private func morphCoverOverlay(anchor: Anchor<CGRect>?, phase: CGFloat) -> some View {
+        if !reduceMotion, let anchor {
+            GeometryReader { geo in
+                let frame = geo[anchor]
+                let radius: CGFloat = frame.width <= 64 ? 8 : 19
+                let resting = player.isPlaying
+                let scale: CGFloat = resting ? 1 : 0.8
+                ZStack {
+                    CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(768))
+                        .id(player.currentTrack?.id)
+                        .transition(.opacity)
+                }
+                .frame(width: frame.width, height: frame.height)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .shadow(color: .black.opacity(resting ? 0.36 : 0.22), radius: resting ? 24 : 12, y: resting ? 14 : 6)
+                .scaleEffect(scale)
+                .animation(player.isPlaying ? .spring(duration: 0.62, bounce: 0.34) : .spring(duration: 0.55, bounce: 0), value: player.isPlaying)
+                .position(x: frame.midX, y: frame.midY)
+                .animation(.easeInOut(duration: 0.28), value: player.currentTrack?.id)
+                .opacity(1 - morphSmoothstep((phase - 0.30) / 0.12))
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Drives the morph from `showNowPlaying`: opening mounts the card
+    /// and springs progress to 1; closing springs it back to 0 and
+    /// unmounts the card once the spring has settled, so an invisible
+    /// card never sits on top of the mini bar. Reopening mid-close
+    /// continues from the current progress instead of snapping back.
+    private func handleMorphPresentationChange(_ presented: Bool) {
+        if presented {
+            morphVisible = true
+            withAnimation(morphSettleAnimation) {
+                morphProgress = 1
+            }
+        } else {
+            withAnimation(morphSettleAnimation) {
+                morphProgress = 0
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                if morphProgress == 0 {
+                    morphVisible = false
+                }
+            }
+        }
+    }
+
+    private var morphPhase: CGFloat {
+        min(max(morphProgress, 0), 1)
+    }
+
+    /// Settle spring for the card morph; a plain fade under Reduce Motion.
+    private var morphSettleAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.48, bounce: 0.06)
+    }
+
+    private func morphCardOpacity(phase: CGFloat) -> CGFloat {
+        reduceMotion ? morphSmoothstep(phase) : morphSmoothstep(phase / 0.1)
+    }
+
+    private func morphContentOpacity(phase: CGFloat) -> CGFloat {
+        reduceMotion ? morphSmoothstep(phase) : morphSmoothstep((phase - 0.06) / 0.36)
     }
 
     private func systemNowPlayingRoot(usesSystemInteractiveDismissal: Bool) -> some View {

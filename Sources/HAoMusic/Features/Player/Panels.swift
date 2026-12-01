@@ -86,7 +86,12 @@ struct LyricsPanel: View {
                     activeIndex = nil
                     proxy.scrollTo(0, anchor: .top)
                 }
-                .lyricsScrollTracking(isUserScrolling: $isUserScrolling)
+                .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
+                    guard let activeIndex else { return }
+                    withAnimation(reduceMotion ? nil : AppAnimation.spring) {
+                        proxy.scrollTo(activeIndex, anchor: .center)
+                    }
+                }
             }
         } else if player.lyrics?.isInstrumental == true {
             EmptyStateView(icon: "music.quarternote.3", title: "纯音乐", subtitle: "请欣赏")

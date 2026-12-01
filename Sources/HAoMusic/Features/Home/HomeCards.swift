@@ -36,7 +36,7 @@ struct FeatureCard: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Text(title)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                 // Subtitles were marketing copy ("根据你的口味生成" and
                 // friends) — cut. Only factual text stays, so the card

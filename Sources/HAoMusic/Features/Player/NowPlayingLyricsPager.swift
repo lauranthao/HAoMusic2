@@ -20,6 +20,7 @@ struct NowPlayingLyricsPager<Lyrics: View>: View {
 
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = Page.lyrics
     /// Presented from here, outside the pager: a sheet raised from inside
     /// one of its pages closed again a moment later, when the pages refreshed.
@@ -74,7 +75,7 @@ struct NowPlayingLyricsPager<Lyrics: View>: View {
                     .frame(width: item == page ? 14 : 5, height: 5)
             }
         }
-        .animation(AppAnimation.spring, value: page)
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: page)
         // 8pt of clearance, not 2pt: the dots sit at the bottom of the
         // lyrics middle, directly above the scrubber and transport, and at
         // 2pt they crowded that edge. Theme.Spacing.small is the app's

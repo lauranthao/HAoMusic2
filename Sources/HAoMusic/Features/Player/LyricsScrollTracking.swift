@@ -35,11 +35,19 @@ private struct LyricsScrollTracking: ViewModifier {
                     }
                 }
             } else {
+                // No timer runs while the finger is still down: the old
+                // version re-armed the 3 s timer on every drag change, so
+                // holding the list still to read a line let it yank back
+                // mid-touch. The timer starts only when the drag ends.
                 content.simultaneousGesture(
-                    DragGesture().onChanged { _ in
-                        isUserScrolling = true
-                        scheduleResume()
-                    }
+                    DragGesture()
+                        .onChanged { _ in
+                            resumeTask?.cancel()
+                            isUserScrolling = true
+                        }
+                        .onEnded { _ in
+                            scheduleResume()
+                        }
                 )
             }
         }
