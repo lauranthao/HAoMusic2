@@ -106,8 +106,41 @@
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<!-- Review 2026-12-05 (P1.2): narrowed from a bare global opt-out.
+		     Known plain-http hosts are named in NSExceptionDomains below; the
+		     global fallback stays because (1) user-imported LX custom-source
+		     scripts can return audio from any domain over http, and the app
+		     cannot enumerate them; (2) the Qishui signing service is a bare
+		     IP over http (http://103.236.75.83:8899/sign) and
+		     NSExceptionDomains cannot express an IP literal; (3) QQ audio
+		     nodes served by IP must stay http because the certificate does
+		     not match the IP (QQMusicAPI.swift). If the global flag is ever
+		     removed, the named domains below keep working. -->
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>music.126.net</key>
+			<dict>
+				<!-- NetEase cover CDN (p1/p2.music.126.net): the API returns
+				     http:// cover URLs and ImageCache fetches them as-is.
+				     Audio addresses are upgraded to https by
+				     Track.remotePlaybackURL, so this entry is covers-only. -->
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>kugou.com</key>
+			<dict>
+				<!-- m.comment.service.kugou.com (comments, http) and
+				     d.kugou.com (CSCC / playback log, http). -->
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于把分享的评论卡片保存到相册。</string>
