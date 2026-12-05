@@ -150,6 +150,7 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let wallpaperEnabled = "settings.wallpaperEnabled"
         static let wallpaperCurrent = "settings.wallpaperCurrent"
+        static let wallpaperBlur = "settings.wallpaperBlur"
         static let customAccentColor = "settings.customAccentColor"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
@@ -441,6 +442,22 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(wallpaperCurrent, forKey: Keys.wallpaperCurrent) }
     }
 
+    nonisolated static let wallpaperBlurRange: ClosedRange<Double> = 0...30
+    /// Default blur radius: 0 keeps existing wallpapers looking exactly as
+    /// they did before the setting existed — a photo that was sharp stays
+    /// sharp on upgrade (coordinator decision 2026-12-05; the brief's draft
+    /// default of 12 would have blurred every existing wallpaper at once).
+    /// The slider is there for users who want blur; 0 turns it off.
+    nonisolated static let defaultWallpaperBlur: Double = 0
+
+    /// Blur radius applied to the wallpaper photo (0…30).
+    @Published var wallpaperBlur: Double {
+        didSet {
+            guard wallpaperBlur != oldValue else { return }
+            UserDefaults.standard.set(wallpaperBlur, forKey: Keys.wallpaperBlur)
+        }
+    }
+
     #if os(iOS)
     /// Play alongside other apps' audio instead of taking over the output.
     /// Off keeps the long-form session: this app owns playback, and the lock
@@ -575,6 +592,12 @@ final class SettingsManager: ObservableObject {
         )
         wallpaperEnabled = defaults.object(forKey: Keys.wallpaperEnabled) as? Bool ?? false
         wallpaperCurrent = defaults.string(forKey: Keys.wallpaperCurrent) ?? ""
+        let storedWallpaperBlur = defaults.object(forKey: Keys.wallpaperBlur) as? Double
+            ?? Self.defaultWallpaperBlur
+        wallpaperBlur = min(
+            max(storedWallpaperBlur, Self.wallpaperBlurRange.lowerBound),
+            Self.wallpaperBlurRange.upperBound
+        )
         #if os(iOS)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)

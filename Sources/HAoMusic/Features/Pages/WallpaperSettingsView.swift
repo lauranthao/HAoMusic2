@@ -27,6 +27,34 @@ struct WallpaperSettingsView: View {
                 }
             }
 
+            // The photo sits behind every card title; at full sharpness a
+            // busy shot wins the contrast fight (review 2026-12-05).
+            if hasWallpaper && settings.wallpaperEnabled {
+                Section {
+                    HStack(spacing: Theme.Spacing.small) {
+                        Text("清晰")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: $settings.wallpaperBlur,
+                            in: SettingsManager.wallpaperBlurRange,
+                            step: 1
+                        )
+                        Text("模糊")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("恢复默认") {
+                        settings.wallpaperBlur = SettingsManager.defaultWallpaperBlur
+                    }
+                    .foregroundStyle(Theme.accentText)
+                } header: {
+                    Text("壁纸模糊")
+                } footer: {
+                    Text("模糊一点，壁纸上的文字更容易看清；拖到最左就是原图。")
+                }
+            }
+
             Section {
                 PhotosPicker(selection: $photoItem, matching: .images) {
                     Label("从相册选择", systemImage: "photo")

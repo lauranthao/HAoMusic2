@@ -402,12 +402,16 @@ struct IOSLibraryView: View {
             ],
             spacing: Theme.Spacing.component
         ) {
+            // One icon family: every quick entry uses the outline variant.
+            // The grid mixed filled and outline symbols (download / cloud /
+            // clock were `.fill`), which read as two different icon sets at
+            // 26pt on the same row (review 2026-12-05).
             quickCell(icon: "music.note", title: "本地音乐") { openDestination(.localMusic) }
-            quickCell(icon: "arrow.down.circle.fill", title: "我的下载") { openDestination(.downloaded) }
-            quickCell(icon: "icloud.fill", title: "云盘") { openDestination(.cloud) }
+            quickCell(icon: "arrow.down.circle", title: "我的下载") { openDestination(.downloaded) }
+            quickCell(icon: "icloud", title: "云盘") { openDestination(.cloud) }
             quickCell(icon: "calendar", title: "每日推荐") { openDestination(.daily) }
             quickCell(icon: "star", title: "我的收藏") { openDestination(.collections(.albums)) }
-            quickCell(icon: "clock.fill", title: "最近播放") { openDestination(.recents) }
+            quickCell(icon: "clock", title: "最近播放") { openDestination(.recents) }
         }
     }
 

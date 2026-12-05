@@ -586,6 +586,15 @@ public struct IOSMainWindow: View {
                 mountedTabs.insert(tab)
             }
 
+            // A material fade sits between the pages and the floating chrome:
+            // section titles and playlist rows used to scroll straight into
+            // the gap under the bar, where they read as clipped text
+            // (review 2026-12-05). Material, not a scheme-colored wash, so it
+            // also works over a wallpaper photo.
+            BottomChromeScrim()
+                .frame(height: Theme.Layout.FloatingChrome.fullChromeClearance + 24)
+                .ignoresSafeArea(edges: .bottom)
+
             VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
                 if player.hasCurrentTrack {
                     IOSMiniPlayerBar(presentation: .legacyOverlay)
@@ -728,6 +737,30 @@ extension IOSMainWindow {
         .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
         .init(tab: .library, title: "我的", icon: "person.crop.circle"),
     ]
+}
+
+/// The soft material wash under the floating tab bar and mini player.
+///
+/// It is a fade of `.ultraThinMaterial`, not a scheme-colored gradient: a
+/// white/black wash would show as a band over a wallpaper photo, while
+/// material adapts to whatever is beneath it and to the color scheme.
+private struct BottomChromeScrim: View {
+    var body: some View {
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black.opacity(0.55), location: 0.45),
+                        .init(color: .black, location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
 }
 
 #endif
