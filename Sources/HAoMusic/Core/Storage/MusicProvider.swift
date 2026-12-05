@@ -21,6 +21,17 @@ enum MusicProvider: String, Codable, CaseIterable, Identifiable {
         case .bodian: return "波点音乐"
         }
     }
+    /// Short name for scope pickers and provider subtitles in merged
+    /// results ("网易" / "QQ" / "酷狗" / "汽水" / "波点").
+    var shortName: String {
+        switch self {
+        case .netease: return "网易"
+        case .qq: return "QQ"
+        case .kugou: return "酷狗"
+        case .qishui: return "汽水"
+        case .bodian: return "波点"
+        }
+    }
 }
 
 /// Readable by networking code without depending on the UI's executor.

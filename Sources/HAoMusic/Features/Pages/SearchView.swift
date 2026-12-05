@@ -75,10 +75,35 @@ final class SearchViewModel: ObservableObject {
 
     var query: String
     @Published var tab: Tab = .all
+    /// Which platforms the shown results come from: all five merged, or
+    /// one platform's raw list. The picker lives under the kind tabs.
+    /// The scope survives query changes (it is a view choice, not query
+    /// state) and resets only when the page is rebuilt.
+    enum Scope: Hashable {
+        case all
+        case provider(MusicProvider)
+    }
+    @Published var scope: Scope = .all {
+        didSet { applyScope() }
+    }
     @Published var songs: [Track] = []
     @Published var artists: [ArtistSummary] = []
     @Published var albums: [AlbumSummary] = []
     @Published var playlists: [PlaylistSummary] = []
+    /// Versions of each shown song, keyed by every copy's id (not just
+    /// the shown copy's): the long-press menu offers the other
+    /// platforms' copies of the same recording.
+    @Published var songVersions: [Int: [AggregateHit<Track>]] = [:]
+    @Published var artistVersions: [Int: [AggregateHit<ArtistSummary>]] = [:]
+    @Published var albumVersions: [Int: [AggregateHit<AlbumSummary>]] = [:]
+    /// Which platform each shown playlist came from (playlists never
+    /// merge): the merged scope shows it as the card subtitle.
+    @Published var playlistProviders: [Int: MusicProvider] = [:]
+    /// Platforms whose results are missing from what is shown (union
+    /// across the kind engines of the current tab).
+    @Published var failedProviders: Set<MusicProvider> = []
+    /// True after the first results while a platform is still answering.
+    @Published var isSettling: Bool = false
     @Published var loadedTabs: Set<Tab> = []
     @Published private var loadingTabs: Set<Tab> = []
     /// Tabs whose last load failed (network / 5s cap): the page shows a
@@ -120,12 +145,18 @@ final class SearchViewModel: ObservableObject {
     /// fire on a stale value — and so leaving the page cancels it outright.
     private var debounceTask: Task<Void, Never>?
 
-    /// Per-platform song batches for the in-flight merged search:
-    /// each platform's batch lands under its own key the moment it
-    /// arrives, and `songs` is the merged view of them (provider
-    /// priority + dedup, see MergedSearch). Cleared by setQuery with
-    /// the rest of the query state.
-    private var mergedSongBatches: [MusicProvider: [Track]] = [:]
+    /// Last snapshot per kind, so a scope switch re-derives the shown
+    /// lists without refetching. Set by applySnapshot; cleared by setQuery.
+    private var songSnapshot: AggregateSearchEngine<Track>.Snapshot?
+    private var artistSnapshot: AggregateSearchEngine<ArtistSummary>.Snapshot?
+    private var albumSnapshot: AggregateSearchEngine<AlbumSummary>.Snapshot?
+    private var playlistSnapshot: AggregateSearchEngine<PlaylistSummary>.Snapshot?
+    /// Kinds whose engine still has a platform in flight.
+    private var settlingKinds: Set<LoadKind> = []
+    /// Per-kind failures; failedProviders is their union.
+    private var failedByKind: [LoadKind: Set<MusicProvider>] = [:]
+
+    private enum LoadKind: Hashable { case songs, artists, albums, playlists }
 
     /// Whether the 综合 tab has nothing to show: all four lanes empty.
     /// (Was songs + artists only — an albums-only or playlists-only
@@ -176,10 +207,21 @@ final class SearchViewModel: ObservableObject {
         suggestions = []
         suggestionsQuery = ""
         songs = []
-        mergedSongBatches.removeAll()
         artists = []
         albums = []
         playlists = []
+        songVersions = [:]
+        artistVersions = [:]
+        albumVersions = [:]
+        playlistProviders = [:]
+        failedProviders = []
+        failedByKind.removeAll()
+        isSettling = false
+        settlingKinds.removeAll()
+        songSnapshot = nil
+        artistSnapshot = nil
+        albumSnapshot = nil
+        playlistSnapshot = nil
     }
 
     /// Cancel the detached work the view's .task lifecycle cannot reach
@@ -244,11 +286,12 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    /// Provider switched while the page is open: re-run the same query
-    /// against the new platform instead of leaving the old platform's
-    /// results on screen. The search field text is untouched (the view
-    /// owns it); the tab falls back to .all when the new platform does
-    /// not support the old tab.
+    /// Provider switched while the page is open. Merged results span
+    /// all five platforms, so they stay on screen: clearing them would
+    /// re-fetch every lane for a change that does not affect them.
+    /// Only the suggestions are current-platform, so they refetch for
+    /// the new platform on the next load (the suggestions check in
+    /// load runs before the loadedTabs early-return).
     ///
     /// The .task(id: authenticationKey) that calls this re-runs on every
     /// appear, not only when the provider changes — so a same-key call
@@ -261,7 +304,8 @@ final class SearchViewModel: ObservableObject {
         if !Self.supports(tab, provider: MusicProviderContext.shared.current) {
             tab = .all
         }
-        setQuery(query, force: true)
+        suggestionsQuery = ""
+        suggestions = []
     }
 
     /// 当前平台支不支持这个 tab（SearchViewModel.supports）。
@@ -274,44 +318,6 @@ final class SearchViewModel: ObservableObject {
         case .artists: return provider.supports(.searchArtists)
         case .albums: return provider.supports(.searchAlbums)
         case .playlists: return provider.supports(.searchPlaylists)
-        }
-    }
-
-    /// 当前平台不支持的搜索类型直接返回空结果，绝不回落到别的平台。
-    /// MusicAPI.search 已按当前平台分发（网易 / QQ / 酷狗 / 汽水 / 波点）。
-    private func searchSupported(_ keyword: String, _ type: MusicAPI.SearchType, _ limit: Int, _ offset: Int) async throws -> MusicAPI.SearchResult {
-        let feature: MusicServiceFeature
-        switch type { case .songs: feature = .searchSongs; case .artists: feature = .searchArtists; case .albums: feature = .searchAlbums; case .playlists: feature = .searchPlaylists }
-        guard MusicProviderContext.shared.current.supports(feature) else {
-            return .init(songs: nil, albums: nil, artists: nil, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
-        }
-        return try await MusicAPI.search(keyword, type: type, limit: limit, offset: offset)
-    }
-
-    /// Lanes of the 综合 tab, so each publishes the moment it lands
-    /// instead of waiting for the slowest lane.
-    private enum AllSearchLane {
-        case songs, artists, albums, playlists
-    }
-
-    /// 非网易的单平台搜索加 5 秒封顶：一个慢源不许拖住界面（原 QQ
-    /// 搜索的做法）。网易保持原有行为，不加封顶。
-    /// Both legs are children of one task group, so cancelling the
-    /// enclosing .task (tab switch / page gone) cancels the search work
-    /// with it instead of leaving a detached Task to run to completion.
-    private func cappedSearch(_ keyword: String, _ type: MusicAPI.SearchType, _ limit: Int, _ offset: Int) async -> MusicAPI.SearchResult? {
-        guard MusicProviderContext.shared.current != .netease else {
-            return try? await searchSupported(keyword, type, limit, offset)
-        }
-        return await withTaskGroup(of: MusicAPI.SearchResult?.self) { group in
-            group.addTask { try? await self.searchSupported(keyword, type, limit, offset) }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
         }
     }
 
@@ -340,55 +346,213 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    /// One platform's batch with the same 5s cap the single-platform
-    /// search already applies to every non-NetEase platform
-    /// (cappedSearch): a slow or failed platform only drops its own
-    /// batch. NetEase keeps its existing uncapped behavior. Returns
-    /// nil when the platform delivered nothing (timeout, error, or
-    /// the provider switch cancelled it) — never a fabricated batch.
-    private func mergedSongBatch(provider: MusicProvider, keyword: String, limit: Int) async -> [Track]? {
-        guard provider != .netease else {
-            return try? await providerSongs(provider: .netease, keyword: keyword, limit: limit)
-        }
-        return await withTaskGroup(of: [Track]?.self) { group in
-            group.addTask { try? await self.providerSongs(provider: provider, keyword: keyword, limit: limit) }
+    /// One platform's fetch with a 5s cap for every platform except
+    /// NetEase (the old single-platform search capped non-NetEase
+    /// searches the same way): a slow platform fails its own batch
+    /// instead of holding the page. NetEase keeps its existing
+    /// uncapped behavior. A timeout throws, so the platform lands in
+    /// failedProviders instead of silently dropping its batch.
+    private func cappedFetch<T>(_ provider: MusicProvider, _ work: @Sendable @escaping () async throws -> T) async throws -> T {
+        guard provider != .netease else { return try await work() }
+        let outcome = await withTaskGroup(of: Result<T, Error>?.self) { group in
             group.addTask {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                return nil
+                do { return .success(try await work()) } catch { return .failure(error) }
             }
-            let first = await group.next() ?? nil
+            group.addTask {
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return nil }
+                return .failure(AggregateSearchError.providerTimeout(provider))
+            }
+            guard let first = await group.next() ?? nil else {
+                return Result<T, Error>.failure(CancellationError())
+            }
             group.cancelAll()
             return first
         }
+        return try outcome.get()
     }
 
-    /// Merged song search: all five platforms in parallel, each batch
-    /// published into `songs` the moment it lands (re-sorted by
-    /// provider priority, deduped by title + artist), so the first
-    /// result does not wait for the slowest platform. Returns the
-    /// merged list (empty when all five platforms failed: a single
-    /// timed-out platform is not a page failure, but all five
-    /// failing is). The merged list is returned instead of read
-    /// back from `songs`: a TaskGroup child task cannot read
-    /// @MainActor state synchronously.
-    private func loadMergedSongs(keyword: String, limitPerPlatform: Int, requestGeneration: Int) async -> [Track] {
-        mergedSongBatches.removeAll()
-        songs = []
-        await withTaskGroup(of: (MusicProvider, [Track]?).self) { group in
-            for provider in MergedSearch.providerPriority {
-                group.addTask { (provider, await self.mergedSongBatch(provider: provider, keyword: keyword, limit: limitPerPlatform)) }
-            }
-            for await (provider, batch) in group {
-                guard generation == requestGeneration else {
-                    group.cancelAll()
-                    return
-                }
-                guard let batch else { continue }
-                mergedSongBatches[provider] = batch
-                songs = MergedSearch.merge(mergedSongBatches)
-            }
+    /// One platform's search, routed by provider instead of the current
+    /// platform: NetEase through searchNetease, the rest through the
+    /// parameterized platform search.
+    private func providerSearch(provider: MusicProvider, keyword: String, type: MusicAPI.SearchType,
+                                limit: Int) async throws -> MusicAPI.SearchResult {
+        if provider == .netease {
+            return try await MusicAPI.searchNetease(keyword, type: type, limit: limit, offset: 0)
         }
-        return MergedSearch.merge(mergedSongBatches)
+        return try await PlatformMusicAPI.shared.search(provider: provider, keyword: keyword,
+                                                        type: type, limit: limit, offset: 0)
+    }
+
+    /// Merged song search: all five platforms in parallel through the
+    /// aggregate engine (strict identity + RRF order + 2.5s grace), each
+    /// flush published into `songs` the moment it lands, so the first
+    /// result does not wait for the slowest platform. Throws when all
+    /// five platforms failed: a single timed-out platform is not a page
+    /// failure, but all five failing is. Returns the merged list
+    /// (empty when every platform returned no matches — that is an
+    /// empty result, not a failure).
+    private func loadMergedSongs(keyword: String, limitPerPlatform: Int, requestGeneration: Int) async throws -> [Track] {
+        let engine = AggregateSearchEngine<Track>(
+            providers: MergedSearch.providerPriority.filter { Self.supports(.songs, provider: $0) },
+            pageSize: limitPerPlatform,
+            mergesWithinProvider: true,
+            identity: SearchIdentity.song,
+            prefers: { _ in true },
+            fetch: { [weak self] provider, limit, _ in
+                guard let self else { throw CancellationError() }
+                let songs = try await self.cappedFetch(provider) {
+                    try await self.providerSongs(provider: provider, keyword: keyword, limit: limit)
+                }
+                return (songs, nil)
+            })
+        engine.onSnapshot = { [weak self] snapshot in
+            guard let self, generation == requestGeneration else { return }
+            self.applySongsSnapshot(snapshot)
+        }
+        let groups = try await engine.run()
+        guard generation == requestGeneration else { return [] }
+        return groups.map(\.representative)
+    }
+
+    /// Merged artist search: same engine shape as songs, but a
+    /// platform's second namesake never merges into an existing group,
+    /// and a copy with a cover is preferred as the shown one.
+    private func loadMergedArtists(keyword: String, limitPerPlatform: Int, requestGeneration: Int) async throws -> [ArtistSummary] {
+        let engine = AggregateSearchEngine<ArtistSummary>(
+            providers: MergedSearch.providerPriority.filter { Self.supports(.artists, provider: $0) },
+            pageSize: limitPerPlatform,
+            identity: SearchIdentity.artist,
+            prefers: { !($0.picUrl?.isEmpty ?? true) },
+            fetch: { [weak self] provider, limit, _ in
+                guard let self else { throw CancellationError() }
+                let result = try await self.cappedFetch(provider) {
+                    try await self.providerSearch(provider: provider, keyword: keyword, type: .artists, limit: limit)
+                }
+                return (result.artists ?? [], result.artistCount)
+            })
+        engine.onSnapshot = { [weak self] snapshot in
+            guard let self, generation == requestGeneration else { return }
+            self.applyArtistsSnapshot(snapshot)
+        }
+        let groups = try await engine.run()
+        guard generation == requestGeneration else { return [] }
+        return groups.map(\.representative)
+    }
+
+    /// Merged album search: same engine shape as artists.
+    private func loadMergedAlbums(keyword: String, limitPerPlatform: Int, requestGeneration: Int) async throws -> [AlbumSummary] {
+        let engine = AggregateSearchEngine<AlbumSummary>(
+            providers: MergedSearch.providerPriority.filter { Self.supports(.albums, provider: $0) },
+            pageSize: limitPerPlatform,
+            identity: SearchIdentity.album,
+            prefers: { !($0.picUrl?.isEmpty ?? true) },
+            fetch: { [weak self] provider, limit, _ in
+                guard let self else { throw CancellationError() }
+                let result = try await self.cappedFetch(provider) {
+                    try await self.providerSearch(provider: provider, keyword: keyword, type: .albums, limit: limit)
+                }
+                return (result.albums ?? [], result.albumCount)
+            })
+        engine.onSnapshot = { [weak self] snapshot in
+            guard let self, generation == requestGeneration else { return }
+            self.applyAlbumsSnapshot(snapshot)
+        }
+        let groups = try await engine.run()
+        guard generation == requestGeneration else { return [] }
+        return groups.map(\.representative)
+    }
+
+    /// Playlist search across all five platforms: playlists belong to
+    /// the users of one platform, so equal names mean nothing — the
+    /// engine runs with no identity, every playlist its own group,
+    /// ordered by reciprocal-rank fusion across the platforms.
+    private func loadMergedPlaylists(keyword: String, limitPerPlatform: Int, requestGeneration: Int) async throws -> [PlaylistSummary] {
+        let engine = AggregateSearchEngine<PlaylistSummary>(
+            providers: MergedSearch.providerPriority.filter { Self.supports(.playlists, provider: $0) },
+            pageSize: limitPerPlatform,
+            identity: { _ in nil },
+            prefers: { _ in true },
+            fetch: { [weak self] provider, limit, _ in
+                guard let self else { throw CancellationError() }
+                let result = try await self.cappedFetch(provider) {
+                    try await self.providerSearch(provider: provider, keyword: keyword, type: .playlists, limit: limit)
+                }
+                return (result.playlists ?? [], result.playlistCount)
+            })
+        engine.onSnapshot = { [weak self] snapshot in
+            guard let self, generation == requestGeneration else { return }
+            self.applyPlaylistsSnapshot(snapshot)
+        }
+        let groups = try await engine.run()
+        guard generation == requestGeneration else { return [] }
+        return groups.map(\.representative)
+    }
+
+    /// The shown list for a kind under the current scope: the merged
+    /// representatives for the all-platforms scope, one platform's raw
+    /// list in its own rank order for a platform scope.
+    private func scopedList<Item>(groups: [AggregateSearchEngine<Item>.Group],
+                                  perProvider: [MusicProvider: [Item]]) -> [Item] {
+        switch scope {
+        case .all: return groups.map(\.representative)
+        case .provider(let provider): return perProvider[provider] ?? []
+        }
+    }
+
+    /// Re-derive every shown list from the last snapshots when the
+    /// scope changes: no refetch, the engines keep running and their
+    /// next snapshots re-derive with the new scope.
+    private func applyScope() {
+        if let snapshot = songSnapshot { applySongsSnapshot(snapshot) }
+        if let snapshot = artistSnapshot { applyArtistsSnapshot(snapshot) }
+        if let snapshot = albumSnapshot { applyAlbumsSnapshot(snapshot) }
+        if let snapshot = playlistSnapshot { applyPlaylistsSnapshot(snapshot) }
+    }
+
+    /// One kind's failure + settling bookkeeping, shared by the four
+    /// apply*Snapshot methods: the published failedProviders is the
+    /// union across kinds, isSettling is true while any kind settles.
+    private func applyKindState(kind: LoadKind, failed: Set<MusicProvider>, settling: Bool) {
+        failedByKind[kind] = failed
+        failedProviders = Set(failedByKind.values.flatMap { $0 })
+        if settling { settlingKinds.insert(kind) } else { settlingKinds.remove(kind) }
+        isSettling = !settlingKinds.isEmpty
+    }
+
+    private func applySongsSnapshot(_ snapshot: AggregateSearchEngine<Track>.Snapshot) {
+        songSnapshot = snapshot
+        songs = scopedList(groups: snapshot.groups, perProvider: snapshot.perProvider)
+        songVersions = Dictionary(
+            snapshot.groups.flatMap { group in group.hits.map { ($0.item.id, group.versions) } },
+            uniquingKeysWith: { first, _ in first })
+        applyKindState(kind: .songs, failed: snapshot.failedProviders, settling: snapshot.isSettling)
+    }
+
+    private func applyArtistsSnapshot(_ snapshot: AggregateSearchEngine<ArtistSummary>.Snapshot) {
+        artistSnapshot = snapshot
+        artists = scopedList(groups: snapshot.groups, perProvider: snapshot.perProvider)
+        artistVersions = Dictionary(
+            snapshot.groups.flatMap { group in group.hits.map { ($0.item.id, group.versions) } },
+            uniquingKeysWith: { first, _ in first })
+        applyKindState(kind: .artists, failed: snapshot.failedProviders, settling: snapshot.isSettling)
+    }
+
+    private func applyAlbumsSnapshot(_ snapshot: AggregateSearchEngine<AlbumSummary>.Snapshot) {
+        albumSnapshot = snapshot
+        albums = scopedList(groups: snapshot.groups, perProvider: snapshot.perProvider)
+        albumVersions = Dictionary(
+            snapshot.groups.flatMap { group in group.hits.map { ($0.item.id, group.versions) } },
+            uniquingKeysWith: { first, _ in first })
+        applyKindState(kind: .albums, failed: snapshot.failedProviders, settling: snapshot.isSettling)
+    }
+
+    private func applyPlaylistsSnapshot(_ snapshot: AggregateSearchEngine<PlaylistSummary>.Snapshot) {
+        playlistSnapshot = snapshot
+        playlists = scopedList(groups: snapshot.groups, perProvider: snapshot.perProvider)
+        playlistProviders = Dictionary(
+            snapshot.perProvider.flatMap { provider, items in items.map { ($0.id, provider) } },
+            uniquingKeysWith: { first, _ in first })
+        applyKindState(kind: .playlists, failed: snapshot.failedProviders, settling: snapshot.isSettling)
     }
 
     /// Suggestion rows for a query, from the current platform's real
@@ -447,9 +611,18 @@ final class SearchViewModel: ObservableObject {
     }
 
     /// Retry a failed tab: clear the failure flag first so the spinner
-    /// shows during the retry, then walk the normal load path.
+    /// shows during the retry, then walk the normal load path. Also
+    /// drops the tab from loadedTabs so a partial failure (some
+    /// platforms failed, results on screen) retries too — the engines
+    /// are rebuilt fresh and their first snapshots replace the lists.
+    /// Old results stay visible until the new snapshots land.
     func retry(tab: Tab) async {
         failedTabs.remove(tab)
+        loadedTabs.remove(tab)
+        failedByKind.removeAll()
+        failedProviders = []
+        settlingKinds.removeAll()
+        isSettling = false
         await load(tab: tab)
     }
 
@@ -494,41 +667,46 @@ final class SearchViewModel: ObservableObject {
         // instead of keeping an empty result for this query.
         switch tab {
         case .all:
-            // Each lane publishes the moment it lands: a 300ms songs
+            // Each lane publishes the moment it lands: a fast songs
             // result must not wait for the 5s-capped playlists lane.
             var anyLaneFailed = false
-            await withTaskGroup(of: (AllSearchLane, MusicAPI.SearchResult?).self) { group in
-                // Merged songs: all five platforms in parallel, each
-                // batch publishing into `songs` on arrival. The lane
-                // carries the merged list loadMergedSongs returned
-                // (the same list it already published per batch), so
-                // the loop's `case .songs` assignment just re-assigns
-                // it (or clears it when nothing was delivered). The
-                // other three lanes stay current-platform: their
-                // detail pages are platform-scoped, so merging them
-                // would navigate to the wrong platform's detail page.
+            await withTaskGroup(of: Bool.self) { group in
+                // Merged lanes: all five platforms in parallel through
+                // the aggregate engine; each flush publishes into the
+                // lane's list on arrival. A lane only reports success
+                // or failure here — its list is already published, so
+                // a failed lane must not clear the other lanes'
+                // results. Cancellation is not a failure.
                 group.addTask {
-                    let merged = await self.loadMergedSongs(keyword: trimmed, limitPerPlatform: 12, requestGeneration: requestGeneration)
-                    let result: MusicAPI.SearchResult? = merged.isEmpty
-                        ? nil
-                        : MusicAPI.SearchResult(songs: merged, albums: nil, artists: nil, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
-                    return (AllSearchLane.songs, result)
+                    do {
+                        _ = try await self.loadMergedSongs(keyword: trimmed, limitPerPlatform: 12, requestGeneration: requestGeneration)
+                        return true
+                    } catch is CancellationError { return true } catch { return false }
                 }
-                group.addTask { (AllSearchLane.artists, await self.cappedSearch(trimmed, .artists, 10, 0)) }
-                group.addTask { (AllSearchLane.albums, await self.cappedSearch(trimmed, .albums, 10, 0)) }
-                group.addTask { (AllSearchLane.playlists, await self.cappedSearch(trimmed, .playlists, 10, 0)) }
-                for await (lane, result) in group {
+                group.addTask {
+                    do {
+                        _ = try await self.loadMergedArtists(keyword: trimmed, limitPerPlatform: 10, requestGeneration: requestGeneration)
+                        return true
+                    } catch is CancellationError { return true } catch { return false }
+                }
+                group.addTask {
+                    do {
+                        _ = try await self.loadMergedAlbums(keyword: trimmed, limitPerPlatform: 10, requestGeneration: requestGeneration)
+                        return true
+                    } catch is CancellationError { return true } catch { return false }
+                }
+                group.addTask {
+                    do {
+                        _ = try await self.loadMergedPlaylists(keyword: trimmed, limitPerPlatform: 10, requestGeneration: requestGeneration)
+                        return true
+                    } catch is CancellationError { return true } catch { return false }
+                }
+                for await ok in group {
                     guard generation == requestGeneration else {
                         group.cancelAll()
                         return
                     }
-                    if result == nil { anyLaneFailed = true }
-                    switch lane {
-                    case .songs: songs = result?.songs ?? []
-                    case .artists: artists = result?.artists ?? []
-                    case .albums: albums = result?.albums ?? []
-                    case .playlists: playlists = result?.playlists ?? []
-                    }
+                    if !ok { anyLaneFailed = true }
                 }
             }
             guard generation == requestGeneration else { return }
@@ -539,25 +717,57 @@ final class SearchViewModel: ObservableObject {
                 failedTabs.remove(tab)
             }
         case .songs:
-            // Merged across all five platforms (30 each): the list
-            // publishes per platform as batches land. A single
+            // Merged across all five platforms (30 each). A single
             // platform failing is not a page failure; all five
-            // failing is (retryable via the error row).
-            let merged = await loadMergedSongs(keyword: trimmed, limitPerPlatform: 30, requestGeneration: requestGeneration)
-            guard generation == requestGeneration else { return }
-            if merged.isEmpty { loadedTabs.remove(tab); failedTabs.insert(tab) } else { failedTabs.remove(tab) }
+            // failing is (retryable via the error row). Empty is an
+            // empty result, not a failure.
+            do {
+                _ = try await loadMergedSongs(keyword: trimmed, limitPerPlatform: 30, requestGeneration: requestGeneration)
+                guard generation == requestGeneration else { return }
+                failedTabs.remove(tab)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestGeneration else { return }
+                loadedTabs.remove(tab)
+                failedTabs.insert(tab)
+            }
         case .artists:
-            let result = await cappedSearch(trimmed, .artists, 50, 0)
-            guard generation == requestGeneration else { return }
-            if let result { artists = result.artists ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
+            do {
+                _ = try await loadMergedArtists(keyword: trimmed, limitPerPlatform: 50, requestGeneration: requestGeneration)
+                guard generation == requestGeneration else { return }
+                failedTabs.remove(tab)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestGeneration else { return }
+                loadedTabs.remove(tab)
+                failedTabs.insert(tab)
+            }
         case .albums:
-            let result = await cappedSearch(trimmed, .albums, 50, 0)
-            guard generation == requestGeneration else { return }
-            if let result { albums = result.albums ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
+            do {
+                _ = try await loadMergedAlbums(keyword: trimmed, limitPerPlatform: 50, requestGeneration: requestGeneration)
+                guard generation == requestGeneration else { return }
+                failedTabs.remove(tab)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestGeneration else { return }
+                loadedTabs.remove(tab)
+                failedTabs.insert(tab)
+            }
         case .playlists:
-            let result = await cappedSearch(trimmed, .playlists, 50, 0)
-            guard generation == requestGeneration else { return }
-            if let result { playlists = result.playlists ?? []; failedTabs.remove(tab) } else { loadedTabs.remove(tab); failedTabs.insert(tab) }
+            do {
+                _ = try await loadMergedPlaylists(keyword: trimmed, limitPerPlatform: 50, requestGeneration: requestGeneration)
+                guard generation == requestGeneration else { return }
+                failedTabs.remove(tab)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestGeneration else { return }
+                loadedTabs.remove(tab)
+                failedTabs.insert(tab)
+            }
         }
     }
 }
@@ -589,6 +799,7 @@ struct SearchView: View {
     /// Suggestion-row artwork, deliberately larger than the 52pt TrackRow
     /// artwork (TrackList.swift) so suggestion rows read at a glance.
     @ScaledMetric(relativeTo: .body) private var suggestionArtworkSize: CGFloat = 56
+    @Environment(\.openDestination) private var openDestination
 
     init(query: String) {
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -669,6 +880,7 @@ struct SearchView: View {
             TrackListScrollView(trackIDs: model.songs.map(\.id), spacing: Theme.Layout.sectionSpacing) {
                 VStack(spacing: Theme.Layout.sectionSpacing) {
                     tabPicker
+                    scopePicker
                     suggestionSection
                     if model.isLoading && currentEmpty {
                         SongRowsSkeleton(rows: 4)
@@ -683,9 +895,10 @@ struct SearchView: View {
                     }
                 }
             } rows: { layout in
-                TrackListView(tracks: model.songs, layout: layout)
+                TrackListView(tracks: model.songs, layout: layout, versions: model.songVersions)
                     .padding(.horizontal, Theme.Layout.contentInset - 10)
             } footer: {
+                resultsFootnote
                 // 16pt below the spacer, the bottom breathing every
                 // browsing page uses (rows→spacer gap is `spacing` above).
                 PlayerClearanceSpacer()
@@ -711,6 +924,7 @@ struct SearchView: View {
                 #endif
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
+                    scopePicker
 
                     suggestionSection
 
@@ -723,6 +937,7 @@ struct SearchView: View {
                         .frame(minHeight: 300)
                     } else {
                         tabContent
+                        resultsFootnote
                     }
                 } else {
                     emptySearchPrompt
@@ -751,6 +966,56 @@ struct SearchView: View {
         // carries the page-top padding there.
         .padding(.top, Theme.Layout.pageTopPadding)
         #endif
+    }
+
+    /// Platform scope: all five merged, or one platform's raw list.
+    /// The kind picker above is the primary dimension (large); this
+    /// one is secondary (regular size), so the two stacked segmented
+    /// controls do not compete. Shown only with a query: an empty
+    /// search has no results to scope.
+    private var scopePicker: some View {
+        Picker("", selection: $model.scope) {
+            Text("全部").tag(SearchViewModel.Scope.all)
+            ForEach(MergedSearch.providerPriority, id: \.self) { provider in
+                Text(provider.shortName).tag(SearchViewModel.Scope.provider(provider))
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, Theme.Layout.contentInset)
+    }
+
+    /// Failed providers in platform order, for the footnote below.
+    private var failedProviderNames: String {
+        MergedSearch.providerPriority.filter { model.failedProviders.contains($0) }
+            .map(\.shortName).joined(separator: "、")
+    }
+
+    /// Footnote under the results: more results still arriving, or a
+    /// partial failure with the platforms that missed and a retry.
+    /// Hidden while the tab has nothing yet (the skeleton and the
+    /// error row cover those states).
+    @ViewBuilder
+    private var resultsFootnote: some View {
+        if !currentEmpty {
+            if model.isSettling {
+                Text("更多结果加载中…")
+                    .font(Theme.Typography.secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+            } else if !model.failedProviders.isEmpty {
+                HStack(spacing: Theme.Spacing.control) {
+                    Text("部分平台结果未能加载（\(failedProviderNames)）")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                    Button("重试") { model.startRetry(tab: model.tab) }
+                        .font(Theme.Typography.secondary.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
     }
 
     private var emptySearchPrompt: some View {
@@ -962,7 +1227,7 @@ struct SearchView: View {
                     // be explicit (see the W1 memberwise-init lesson).
                     SectionHeader(title: "单曲", action: { model.tab = .songs }, largeTitle: true)
                     .padding(.horizontal, Theme.Layout.contentInset)
-                    TrackListView(tracks: Array(model.songs.prefix(6)))
+                    TrackListView(tracks: Array(model.songs.prefix(6)), versions: model.songVersions)
                         .padding(.horizontal, Theme.Layout.contentInset - 10)
                 }
             }
@@ -986,7 +1251,7 @@ struct SearchView: View {
                     .frame(minHeight: 300)
             }
         case .songs:
-            TrackListView(tracks: model.songs)
+            TrackListView(tracks: model.songs, versions: model.songVersions)
                 .padding(.horizontal, Theme.Layout.contentInset - 10)
         case .artists:
             CardGrid {
@@ -1008,38 +1273,87 @@ struct SearchView: View {
 
     private func artistCards(_ items: some Collection<ArtistSummary>) -> some View {
         ForEach(Array(items)) { artist in
-            // Value-based link on the shared route: pushed pages get
-            // the back row and navigation-path lifecycle handling.
-            NavigationLink(value: Destination.artist(artist.id)) {
-                VStack(spacing: 10) {
-                    CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
-                        .frame(width: 128, height: 128)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
-                    Text(artist.name)
-                        .font(Theme.Typography.artistName)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-                .frame(width: 140)
+            artistCard(artist)
+        }
+    }
+
+    /// One artist card: tap navigates to the shown platform's artist
+    /// page; long-press offers the same artist on the other platforms
+    /// that have them (merged scope only — a card with one version
+    /// gets no menu, so there is never an empty menu).
+    @ViewBuilder
+    private func artistCard(_ artist: ArtistSummary) -> some View {
+        // Value-based link on the shared route: pushed pages get
+        // the back row and navigation-path lifecycle handling.
+        let link = NavigationLink(value: Destination.artist(artist.id)) {
+            VStack(spacing: 10) {
+                CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
+                    .frame(width: 128, height: 128)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                Text(artist.name)
+                    .font(Theme.Typography.artistName)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
+            .frame(width: 140)
+        }
+        .buttonStyle(.plain)
+        let others = (model.artistVersions[artist.id] ?? []).filter { $0.item.id != artist.id }
+        if others.isEmpty {
+            link
+        } else {
+            link.contextMenu {
+                ForEach(others, id: \.item.id) { hit in
+                    Button("在\(hit.provider.name)中查看") {
+                        openDestination(.artist(hit.item.id))
+                    }
+                }
+            }
         }
     }
 
     private func albumCards(_ items: some Collection<AlbumSummary>) -> some View {
         ForEach(Array(items)) { album in
-            NavigationLink(value: Destination.album(album.id)) {
-                CoverCardBody(
-                    coverURL: album.picUrl?.resizedImageURL(384),
-                    title: album.name,
-                    subtitle: album.artistName,
-                    titleLineLimit: Theme.Layout.shelfTitleLineLimit,
-                    titleFont: Theme.Typography.homeCardTitle
-                )
-            }
-            .buttonStyle(.plain)
+            albumCard(album)
         }
+    }
+
+    /// One album card, with the same version menu as artist cards:
+    /// long-press offers the same album on the other platforms.
+    @ViewBuilder
+    private func albumCard(_ album: AlbumSummary) -> some View {
+        let link = NavigationLink(value: Destination.album(album.id)) {
+            CoverCardBody(
+                coverURL: album.picUrl?.resizedImageURL(384),
+                title: album.name,
+                subtitle: album.artistName,
+                titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                titleFont: Theme.Typography.homeCardTitle
+            )
+        }
+        .buttonStyle(.plain)
+        let others = (model.albumVersions[album.id] ?? []).filter { $0.item.id != album.id }
+        if others.isEmpty {
+            link
+        } else {
+            link.contextMenu {
+                ForEach(others, id: \.item.id) { hit in
+                    Button("在\(hit.provider.name)中查看") {
+                        openDestination(.album(hit.item.id))
+                    }
+                }
+            }
+        }
+    }
+
+    /// In the merged scope, a playlist card's subtitle names its
+    /// platform (playlists never merge, so the card needs its
+    /// provenance visible). In a platform scope every card is the same
+    /// platform, so no subtitle.
+    private func playlistSubtitle(for playlist: PlaylistSummary) -> String? {
+        guard model.scope == .all else { return nil }
+        return model.playlistProviders[playlist.id]?.shortName
     }
 
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
@@ -1048,6 +1362,7 @@ struct SearchView: View {
                 CoverCardBody(
                     coverURL: playlist.coverURL?.resizedImageURL(384),
                     title: playlist.name,
+                    subtitle: playlistSubtitle(for: playlist),
                     playCount: playlist.playCount,
                     titleLineLimit: Theme.Layout.shelfTitleLineLimit,
                     titleFont: Theme.Typography.homeCardTitle

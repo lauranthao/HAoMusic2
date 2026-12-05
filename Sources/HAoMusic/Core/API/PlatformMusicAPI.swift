@@ -650,11 +650,25 @@ final class PlatformMusicAPI {
         try MusicProviderContext.shared.check(ticket)
     }
 
-    /// 按当前平台分发搜索（PlatformMusicAPI.search 的结构）：
+    /// 按当前平台分发搜索（见 search(provider:...) 的结构）：
     /// 汽水走 QishuiMusicAPI.search、波点走 bodianSearch、QQ 走
     /// catalogSearch（失败时单曲/歌手/专辑回落直接搜索，歌单直接抛错）、
     /// 酷狗走 KugouMusicAPI 的搜索；网易不走这里（MusicAPI.search 已分流）。
     func search(_ keyword: String, type: MusicAPI.SearchType, limit: Int, offset: Int) async throws -> MusicAPI.SearchResult {
+        try await search(provider: provider, keyword: keyword, type: type, limit: limit, offset: offset)
+    }
+
+    /// Search one platform directly, regardless of the current platform:
+    /// the aggregate search fans out to all five, so it cannot go
+    /// through the current-platform dispatch. NetEase goes through
+    /// searchNetease (it never came through here); the other four go
+    /// through the same dispatch the current-platform search uses.
+    /// The `provider` parameter shadows the current-platform computed
+    /// property below, so the body reads it, not the context.
+    func search(provider: MusicProvider, keyword: String, type: MusicAPI.SearchType, limit: Int, offset: Int) async throws -> MusicAPI.SearchResult {
+        if provider == .netease {
+            return try await MusicAPI.searchNetease(keyword, type: type, limit: limit, offset: offset)
+        }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let page = try await QishuiMusicAPI.shared.search(keyword: keyword, type: type, limit: limit, offset: offset)

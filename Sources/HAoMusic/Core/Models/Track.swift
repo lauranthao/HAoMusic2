@@ -95,6 +95,21 @@ struct Track: Codable, Hashable, Identifiable {
     var duration: TimeInterval { TimeInterval(durationMS) / 1000 }
     var subtitle: String? { transNames.first ?? alias.first }
 
+    /// The platform this track came from, when it is known. NetEase
+    /// tracks carry no platform song (they decode straight from the
+    /// NetEase API), so a track with no platform song and no foreign
+    /// handle is NetEase. A foreign handle without its platform song
+    /// (persisted JSON that lost the song object) names no platform
+    /// for certain, so it reads nil instead of guessing from the
+    /// handle. Local tracks read .netease too — they are never search
+    /// results, so never use this property to decide where a local
+    /// track came from.
+    var provider: MusicProvider? {
+        if let song = platformSong { return MusicProvider(rawValue: song.source.rawValue) }
+        if qqMid != nil || kugouHash != nil || qishuiTrackID != nil || bodianMusicID != nil { return nil }
+        return .netease
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, name
         case ar, artists

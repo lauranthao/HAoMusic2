@@ -106,6 +106,12 @@ struct TrackRow: View {
     var chartRank: Int?
     var chartGrowthRatio: Double?
     var previousChartRank: Int?
+    /// Other platforms' copies of this track (merged search): the
+    /// long-press menu offers each as "在{平台}播放". Empty outside
+    /// merged search — the menu section only appears with versions.
+    var versions: [AggregateHit<Track>] = []
+    /// Plays one of `versions` in the shown track's queue place.
+    var onPlayVersion: ((Track) -> Void)?
     let onPlay: () -> Void
 
     /// Narrow playback/like state (see TrackRowPlaybackState): the row
@@ -131,6 +137,8 @@ struct TrackRow: View {
          onRecommendationReplaced: ((Track) -> Void)? = nil,
          chartRank: Int? = nil, previousChartRank: Int? = nil, chartGrowthRatio: Double? = nil,
          onRemove: (() -> Void)? = nil,
+         versions: [AggregateHit<Track>] = [],
+         onPlayVersion: ((Track) -> Void)? = nil,
          onPlay: @escaping () -> Void) {
         self.track = track
         self.index = index
@@ -144,6 +152,8 @@ struct TrackRow: View {
         self.chartRank = chartRank
         self.previousChartRank = previousChartRank
         self.chartGrowthRatio = chartGrowthRatio
+        self.versions = versions
+        self.onPlayVersion = onPlayVersion
         self.onPlay = onPlay
         _downloadState = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track.id))
         _rowState = StateObject(wrappedValue: TrackRowPlaybackState(trackID: track.id))
@@ -557,6 +567,19 @@ struct TrackRow: View {
         Button("下一首播放") {
             PlayerService.shared.addToPlayNext(track)
         }
+        // Other platforms' copies of this recording (merged search):
+        // one entry per platform that has it, never the shown copy.
+        // No section when this is the only copy — a version menu with
+        // a single entry would only restate the row itself.
+        let otherVersions = versions.filter { $0.item.id != track.id }
+        if !otherVersions.isEmpty, let onPlayVersion {
+            Divider()
+            ForEach(otherVersions, id: \.item.id) { hit in
+                Button("在\(hit.provider.name)播放") {
+                    onPlayVersion(hit.item)
+                }
+            }
+        }
         Divider()
         let liked = rowState.isLiked
         Button(liked ? String(localized: "从「我喜欢」中移除") : String(localized: "添加到「我喜欢」")) {
@@ -840,6 +863,10 @@ struct TrackListView: View {
     /// search shows a subset but passes the whole list, so a result plays in
     /// its place in the playlist rather than as a queue of matches.
     var queue: [Track]?
+    /// Other platforms' copies of each track, keyed by every copy's id
+    /// (merged search): the row's long-press menu offers them as
+    /// "在{平台}播放". Empty everywhere else — no menu section appears.
+    var versions: [Int: [AggregateHit<Track>]] = [:]
 
     // Playback state belongs to TrackRow; the list only starts playback.
     private let player = PlayerService.shared
@@ -878,7 +905,9 @@ struct TrackListView: View {
             onRecommendationReplaced: recommendationContext == nil || recommendationHandler == nil
                 ? nil
                 : { replacement in recommendationHandler?(track, replacement) },
-            onRemove: onRemove == nil ? nil : { onRemove?(track) }
+            onRemove: onRemove == nil ? nil : { onRemove?(track) },
+            versions: versions[track.id] ?? [],
+            onPlayVersion: { version in self.playVersion(shown: track, version: version) }
         ) {
             player.play(tracks: playableTracks, source: source, startAt: track,
                         context: context)
@@ -910,6 +939,21 @@ struct TrackListView: View {
 
     private var playableTracks: [Track] {
         (queue ?? tracks).filter { playability(of: $0) == .playable }
+    }
+
+    /// Play another platform's copy of the shown track: the copy takes
+    /// the shown track's place in the queue, so the rest of the queue
+    /// is untouched and playback starts at the copy. When the shown
+    /// track is not in the playable queue (a VIP-locked row, or a
+    /// search subset), the copy plays on its own.
+    private func playVersion(shown: Track, version: Track) {
+        var queue = playableTracks
+        if let index = queue.firstIndex(of: shown) {
+            queue[index] = version
+            player.play(tracks: queue, source: source, startAt: version, context: context)
+        } else {
+            player.play(tracks: [version], source: source, startAt: version, context: context)
+        }
     }
 
     private func playability(of track: Track) -> TrackPlayability {
