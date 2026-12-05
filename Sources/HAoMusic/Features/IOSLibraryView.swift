@@ -311,7 +311,7 @@ struct IOSLibraryView: View {
                 await collections.refresh()
             }
         }
-        .onChange(of: mode.browsingProviders) { _, _ in
+        .onChange(of: mode.browsingProviders) { _ in
             // A platform was enabled/disabled in settings while this page
             // was open: reload the aggregate data.
             if mode.isAggregateBrowsing {

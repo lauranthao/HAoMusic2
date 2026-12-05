@@ -43,6 +43,17 @@ final class AggregateMode: ObservableObject {
     @Published var isAggregateBrowsing: Bool {
         didSet { defaults.set(isAggregateBrowsing, forKey: Self.browsingKey) }
     }
+    /// Aggregate browsing on the home tab: the featured row plus every
+    /// enabled platform's sections (Phase 6, N3). Default off: the
+    /// per-platform home stays the default, the aggregate is opt-in.
+    @Published var isAggregateHome: Bool {
+        didSet { defaults.set(isAggregateHome, forKey: Self.homeKey) }
+    }
+    /// Aggregate browsing on the explore tab: merged categories plus the
+    /// all-platform charts (Phase 6, N5). Default off, same as home.
+    @Published var isAggregateExplore: Bool {
+        didSet { defaults.set(isAggregateExplore, forKey: Self.exploreKey) }
+    }
     private var gates: [MusicProvider: PanelRefreshGate] = [:]
     private var pendingLikes: Set<Int> = []
     private var account: AccountStore { .shared }
@@ -52,6 +63,8 @@ final class AggregateMode: ObservableObject {
     private static let disabledKey = "music.aggregate.disabledProviders"
     private static let guestKey = "music.aggregate.guestProviders"
     private static let browsingKey = "music.aggregate.browsing"
+    private static let homeKey = "music.aggregate.home"
+    private static let exploreKey = "music.aggregate.explore"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -59,6 +72,8 @@ final class AggregateMode: ObservableObject {
         disabledProviders = Set((defaults.stringArray(forKey: Self.disabledKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         guestProviders = Set((defaults.stringArray(forKey: Self.guestKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         isAggregateBrowsing = defaults.bool(forKey: Self.browsingKey)
+        isAggregateHome = defaults.bool(forKey: Self.homeKey)
+        isAggregateExplore = defaults.bool(forKey: Self.exploreKey)
     }
 
     /// Signed-in and enabled platforms, in the user's order.

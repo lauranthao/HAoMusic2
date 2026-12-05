@@ -371,11 +371,11 @@ struct CloudView: View {
                 await model.load()
             }
         }
-        .onChange(of: mode.browsingProviders) { _, _ in
+        .onChange(of: mode.browsingProviders) { _ in
             // A platform was enabled/disabled in settings: reload the drive set.
             Task { await model.load() }
         }
-        .onChange(of: model.providers) { _, _ in
+        .onChange(of: model.providers) { _ in
             if let filter = model.providerFilter, !model.providers.contains(filter) {
                 model.providerFilter = nil
             }

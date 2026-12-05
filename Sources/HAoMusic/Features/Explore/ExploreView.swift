@@ -222,6 +222,10 @@ final class ExploreViewModel: ObservableObject {
 
 struct ExploreView: View {
     @StateObject private var model = ExploreViewModel.shared
+    /// The aggregate-mode switches (Phase 6): the explore tab shows the
+    /// aggregate page when isAggregateExplore is on and more than one
+    /// platform is signed in.
+    @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
     /// Scroll position for the root ScrollView (pop-back jump): the
@@ -232,17 +236,28 @@ struct ExploreView: View {
     @StateObject private var offsetKeeper = ScrollOffsetKeeper()
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
-                #if os(iOS)
-                // Big title + avatar on the 24pt content edge (see
-                // PageTitleHeader): the system large title's frame starts
-                // at the nav bar's 16pt margin, ~4pt left of the content.
-                PageTitleHeader(title: "精选")
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    .padding(.top, Theme.Layout.pageTopPadding)
-                #endif
-                categoryChips
+        if mode.isAggregateExplore, mode.providers.count > 1 {
+            // Aggregate explore (Phase 6, N5): merged categories plus
+            // the all-platform charts. The per-platform explore below
+            // stays the default; this branch is opt-in via the switch.
+            AggregateExploreView()
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
+                    #if os(iOS)
+                    // Big title + avatar on the 24pt content edge (see
+                    // PageTitleHeader): the system large title's frame starts
+                    // at the nav bar's 16pt margin, ~4pt left of the content.
+                    PageTitleHeader(title: "精选")
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                        .padding(.top, Theme.Layout.pageTopPadding)
+                    #endif
+                    // Aggregate-mode switch (Phase 6): under the title,
+                    // in flow like the library's switch.
+                    if mode.providers.count > 1 {
+                        AggregateModePicker(label: "精选", isAggregate: $mode.isAggregateExplore)
+                    }
+                    categoryChips
                 #if os(macOS)
                     .padding(.top, Theme.Layout.pageTopPadding)
                 #endif
@@ -346,6 +361,7 @@ struct ExploreView: View {
         .task(id: account.provider) {
             await model.refreshQQCategories()
             await model.loadIfNeeded()
+        }
         }
     }
 
@@ -463,7 +479,9 @@ struct ToplistGrid: View {
 
 /// Playlist-grid placeholder mirroring the enlarged CoverCardBody:
 /// a square cover at the cell width + one 17pt title line.
-private struct ExploreCardSkeleton: View {
+/// (Internal, not private: the aggregate explore page reuses the same
+/// skeleton so the two pages never drift apart.)
+struct ExploreCardSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             SkeletonView()
@@ -477,7 +495,8 @@ private struct ExploreCardSkeleton: View {
 
 /// Toplist placeholder mirroring the enlarged ToplistGrid card:
 /// a 140pt cover + title / frequency / three preview lines.
-private struct ExploreToplistSkeleton: View {
+/// (Internal, not private: the aggregate explore page reuses it.)
+struct ExploreToplistSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             ForEach(0..<3, id: \.self) { _ in

@@ -40,6 +40,10 @@ struct HomeView: View {
     @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @StateObject private var model = HomeViewModel.shared
     @StateObject private var discovery = HomeDiscoveryModel.shared
+    /// The aggregate-mode switches (Phase 6): the home shows the
+    /// aggregate page when isAggregateHome is on and more than one
+    /// platform is signed in.
+    @ObservedObject private var mode = AggregateMode.shared
     /// The recents source the shelf follows (local by default); the
     /// section gate below reads it, so the shelf appears while signed
     /// out and on QQ in local mode.
@@ -76,6 +80,11 @@ struct HomeView: View {
         if account.provider == .qishui {
             QishuiHomeView()
                 .id(account.offlineScope)
+        } else if mode.isAggregateHome, mode.providers.count > 1 {
+            // Aggregate home (Phase 6, N3): the featured row plus every
+            // enabled platform's sections. The per-platform home below
+            // stays the default; this branch is opt-in via the switch.
+            AggregateHomeView()
         } else {
             ScrollView {
                 switch model.state {
@@ -166,6 +175,11 @@ struct HomeView: View {
                         .frame(width: 100, height: 22)
                 }
             }
+            // Same switch as the loaded page, so the mode stays
+            // reachable while the home is still loading.
+            if mode.providers.count > 1 {
+                AggregateModePicker(label: "首页", isAggregate: $mode.isAggregateHome)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Theme.Spacing.component) {
                     ForEach(0..<3, id: \.self) { _ in
@@ -193,6 +207,12 @@ struct HomeView: View {
         LazyVStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
             let isNetease = account.provider == .netease
             greetingHeader
+
+            // Aggregate-mode switch (Phase 6): under the greeting, in
+            // flow like the library's switch — reachable in both modes.
+            if mode.providers.count > 1 {
+                AggregateModePicker(label: "首页", isAggregate: $mode.isAggregateHome)
+            }
 
             // NetEase keeps its own columns (雷达 / 地区热门 / 新碟 / 歌手 /
             // 每日推荐 / 私人漫游 / 心动模式). Other platforms only show

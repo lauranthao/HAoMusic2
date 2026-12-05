@@ -114,11 +114,11 @@ struct LikedSongsView: View {
         .task(id: sortedPairs.map(\.track.id)) {
             CoverFlowQueueCenter.shared.publish(key: "liked", tracks: sortedPairs.map(\.track))
         }
-        .onChange(of: mode.browsingProviders) { _, _ in
+        .onChange(of: mode.browsingProviders) { _ in
             // A platform was enabled/disabled in settings: reload the liked set.
             Task { await holder.load() }
         }
-        .onChange(of: holder.sources.map(\.provider)) { _, _ in
+        .onChange(of: holder.sources.map(\.provider)) { _ in
             if let filter = providerFilter, !holder.sources.contains(where: { $0.provider == filter }) {
                 providerFilter = nil
             }

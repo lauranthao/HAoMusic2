@@ -180,10 +180,10 @@ struct CollectionsView: View {
         .task {
             await load()
         }
-        .onChange(of: mode.browsingProviders) { _, _ in
+        .onChange(of: mode.browsingProviders) { _ in
             Task { await collections.refresh() }
         }
-        .onChange(of: filterProviders) { _, _ in
+        .onChange(of: filterProviders) { _ in
             if let filter = providerFilter, !filterProviders.contains(filter) {
                 providerFilter = nil
             }

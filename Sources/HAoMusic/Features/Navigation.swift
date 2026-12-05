@@ -123,6 +123,12 @@ enum Destination: Hashable {
     case daily
     case likedSongs
     case toplists
+    /// Aggregate home section pages (Phase 6, N3).
+    case aggregateHomeSection(AggregateHomeSection)
+    /// One merged explore category (Phase 6, N5).
+    case exploreCategory(String)
+    /// All platforms' charts, one section per platform (Phase 6, N5).
+    case aggregateToplists
     case trending([Track])
     case recents
     case collections(CollectionTab)
@@ -194,6 +200,23 @@ struct DestinationsModifier: ViewModifier {
                     }
                 case .toplists:
                     ToplistsView()
+                case .aggregateHomeSection(let section):
+                    switch section {
+                    case .daily(let provider):
+                        AggregateDailyPage(provider: provider)
+                    case .songs:
+                        AggregateSongsPage(section: section)
+                    case .playlists:
+                        AggregatePlaylistsPage(section: section)
+                    case .albums(let provider):
+                        AggregateAlbumsPage(provider: provider)
+                    case .artists(let provider):
+                        AggregateArtistsPage(provider: provider)
+                    }
+                case .exploreCategory(let title):
+                    AggregateExploreCategoryPage(title: title)
+                case .aggregateToplists:
+                    AggregateToplistsPage()
                 case .trending(let tracks):
                     TrendingSongsView(tracks: tracks)
                 case .recents:
