@@ -1306,7 +1306,7 @@ struct SearchView: View {
             link.contextMenu {
                 ForEach(others, id: \.item.id) { hit in
                     Button("在\(hit.provider.name)中查看") {
-                        openDestination(.artist(hit.item.id))
+                        openDestination(.artist(hit.item.id, nil))
                     }
                 }
             }
@@ -1340,7 +1340,7 @@ struct SearchView: View {
             link.contextMenu {
                 ForEach(others, id: \.item.id) { hit in
                     Button("在\(hit.provider.name)中查看") {
-                        openDestination(.album(hit.item.id))
+                        openDestination(.album(hit.item.id, nil))
                     }
                 }
             }
@@ -1358,7 +1358,7 @@ struct SearchView: View {
 
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
         ForEach(Array(items)) { playlist in
-            NavigationLink(value: Destination.playlist(playlist.id)) {
+            NavigationLink(value: Destination.playlist(playlist.id, nil)) {
                 CoverCardBody(
                     coverURL: playlist.coverURL?.resizedImageURL(384),
                     title: playlist.name,

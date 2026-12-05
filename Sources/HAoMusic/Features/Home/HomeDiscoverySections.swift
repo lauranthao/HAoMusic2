@@ -74,7 +74,7 @@ struct HomeDiscoverySections: View {
     private func playlistShelf(title: String, lists: [PlaylistSummary]) -> some View {
         Shelf(title: LocalizedStringKey(title), largeTitle: true, rowHeight: Theme.Layout.coverShelfHeight) {
             ForEach(Array(lists.prefix(12).enumerated()), id: \.element.id) { index, playlist in
-                NavigationLink(value: Destination.playlist(playlist.id)) {
+                NavigationLink(value: Destination.playlist(playlist.id, nil)) {
                     CoverCardBody(
                         coverURL: playlist.coverURL?.resizedImageURL(384),
                         title: playlist.name,

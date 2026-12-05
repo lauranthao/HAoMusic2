@@ -110,12 +110,12 @@ enum SidebarItem: Hashable {
 
 enum Destination: Hashable {
     case downloaded, downloadTasks
-    case playlist(Int)
+    /// Detail pages carry their platform (Phase 4, N7; playlist joins
+    /// in Phase 5): a page switched to another platform in place loads
+    /// that platform's data, not the current account's. Nil = the current
+    /// platform (every link that does not switch).
+    case playlist(Int, MusicProvider?)
     case radarPlaylist(Int)
-    /// Detail pages carry their platform (Phase 4, N7): a page
-    /// switched to another platform in place loads that platform's
-    /// data, not the current account's. Nil = the current platform
-    /// (every link that does not switch).
     case album(Int, MusicProvider?)
     case artist(Int, MusicProvider?)
     case artistSection(Int, ArtistSection)
@@ -161,8 +161,8 @@ struct DestinationsModifier: ViewModifier {
                     DownloadedMusicView()
                 case .downloadTasks:
                     DownloadTasksView()
-                case .playlist(let id):
-                    PlaylistDetailView(playlistID: id)
+                case .playlist(let id, let provider):
+                    PlaylistDetailView(playlistID: id, pageProvider: provider)
                 case .radarPlaylist(let id):
                     PlaylistDetailView(playlistID: id, recommendationContext: .radar)
                 case .album(let id, let provider):
@@ -176,9 +176,11 @@ struct DestinationsModifier: ViewModifier {
                 case .daily:
                     DailySongsView()
                 case .likedSongs:
-                    if let playlist = AccountStore.shared.likedSongsPlaylist {
-                        PlaylistDetailView(playlistID: playlist.id, isLikedList: true)
-                    } else {
+                    // Merged liked page (Phase 5, N10): every enabled
+                    // platform's liked list in one place. The old
+                    // single-platform list stays reachable from the
+                    // 创建的歌单 rows.
+                    if AggregateMode.shared.providers.isEmpty {
                         VStack(spacing: Theme.Spacing.component) {
                             Image(systemName: "heart.circle")
                                 .font(.system(size: 40))
@@ -187,6 +189,8 @@ struct DestinationsModifier: ViewModifier {
                                 .font(Theme.Typography.cardTitle)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        LikedSongsView()
                     }
                 case .toplists:
                     ToplistsView()

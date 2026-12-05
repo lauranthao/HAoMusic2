@@ -306,14 +306,10 @@ struct RecentsView: View {
 // MARK: - 音乐云盘
 
 struct CloudView: View {
-    // QQ 云盘走 PlatformMusicAPI（微云 GetMatchAudio）；其余平台
-    // 沿用网易云盘。CloudLibraryContent.load 已放行网易 + QQ。
-    @StateObject private var model = CloudLibraryContent(pageLoader: { limit, offset in
-        if MusicProviderContext.shared.current == .qq {
-            return try await PlatformMusicAPI.shared.cloudSongs()
-        }
-        return try await MusicAPI.cloudSongs(limit: limit, offset: offset)
-    })
+    // Aggregated cloud drives (Phase 5, N9): NetEase + QQ 微云 + Kugou,
+    // loaded per platform in parallel. No upload UI anywhere.
+    @StateObject private var model = CloudLibraryContent()
+    @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
     #if os(iOS)
     @State private var showSearch = false
@@ -375,6 +371,15 @@ struct CloudView: View {
                 await model.load()
             }
         }
+        .onChange(of: mode.browsingProviders) { _, _ in
+            // A platform was enabled/disabled in settings: reload the drive set.
+            Task { await model.load() }
+        }
+        .onChange(of: model.providers) { _, _ in
+            if let filter = model.providerFilter, !model.providers.contains(filter) {
+                model.providerFilter = nil
+            }
+        }
     }
 
     private var list: some View {
@@ -409,7 +414,8 @@ struct CloudView: View {
         } rows: { layout in
             // A search result plays the whole cloud list from that song.
             TrackListView(tracks: displayed, style: .compact, source: .cloud, context: .cloud,
-                          layout: layout, queue: model.tracks)
+                          layout: layout, queue: model.tracks(for: model.providerFilter),
+                          rowTrailingText: model.providerFilter == nil ? model.providerMarks : [:])
                 .padding(.horizontal, Theme.Layout.trackListInset)
         } footer: {
             VStack(spacing: Theme.Spacing.control) {
@@ -451,8 +457,10 @@ struct CloudView: View {
                 Task { await model.load() }
             }
             .frame(minHeight: 300)
-        } else if model.items.isEmpty {
-            EmptyStateView(icon: "icloud", title: "云盘还没有歌曲",
+        } else if model.filteredTracks.isEmpty {
+            // A selected platform can be empty while the others have songs.
+            EmptyStateView(icon: "icloud",
+                           title: model.providerFilter == nil ? "云盘还没有歌曲" : "该平台云盘还没有歌曲",
                            subtitle: "在官方客户端上传的歌曲会出现在这里")
                 .frame(minHeight: 300)
         } else if isFiltering {
@@ -472,9 +480,23 @@ struct CloudView: View {
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
             }
+            if model.providers.count > 1 {
+                Menu {
+                    Button("全部云盘") { model.providerFilter = nil }
+                    ForEach(model.providers, id: \.self) { provider in
+                        Button(provider.name) { model.providerFilter = provider }
+                    }
+                } label: {
+                    Label(model.providerFilter?.name ?? String(localized: "全部云盘"), systemImage: "chevron.up.chevron.down")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(Theme.accentText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloudProviderFilter")
+            }
             Spacer()
-            DetailPlayButton(disabled: model.items.isEmpty) {
-                player.play(tracks: model.tracks, source: .cloud, context: .cloud)
+            DetailPlayButton(disabled: model.filteredTracks.isEmpty) {
+                player.play(tracks: model.tracks(for: model.providerFilter), source: .cloud, context: .cloud)
             }
             #if os(macOS)
             ListFilterField(placeholder: "搜索云盘歌曲", text: $model.filter)
@@ -505,6 +527,19 @@ struct CloudView: View {
                     Text("云盘未完整加载，搜索结果可能不完整")
                         .font(Theme.Typography.secondary)
                     Text(message)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                    Button("重试") { Task { await model.load() } }
+                        .buttonStyle(.bordered)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Theme.Layout.contentInset)
+            } else if !model.providerErrors.isEmpty {
+                // Some platforms failed while the others loaded: footnote,
+                // not an error screen — their songs stay on screen.
+                VStack(spacing: Theme.Spacing.small) {
+                    Text(model.providerErrors.keys.map(\.name).sorted().joined(separator: "、") + "云盘加载失败")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                     Button("重试") { Task { await model.load() } }

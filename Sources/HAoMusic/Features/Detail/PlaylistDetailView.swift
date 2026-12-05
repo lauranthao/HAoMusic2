@@ -4,6 +4,11 @@ struct PlaylistDetailView: View {
     let playlistID: Int
     var isLikedList = false
     var recommendationContext: RecommendationContext?
+    /// Which platform this playlist belongs to (Phase 5): nil = the
+    /// current platform (every link that does not switch). A set provider
+    /// scopes the detail + track loads to that platform, so a QQ playlist
+    /// opened while the base is NetEase loads from QQ, not NetEase.
+    var pageProvider: MusicProvider?
 
     @StateObject private var model: PlaylistContent
     @ObservedObject private var downloads = DownloadManager.shared
@@ -16,11 +21,30 @@ struct PlaylistDetailView: View {
     @State private var showDeleteConfirm = false
     @Environment(\.dismiss) private var dismiss
 
-    init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil) {
+    init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil,
+         pageProvider: MusicProvider? = nil) {
         self.playlistID = playlistID
         self.isLikedList = isLikedList
         self.recommendationContext = recommendationContext
-        _model = StateObject(wrappedValue: PlaylistContent(playlistID: playlistID))
+        self.pageProvider = pageProvider
+        if let pageProvider {
+            _model = StateObject(wrappedValue: PlaylistContent(
+                playlistID: playlistID,
+                accountScope: { "\(pageProvider.rawValue):\(AggregateMode.shared.userID(of: pageProvider) ?? "guest")" },
+                detailLoader: { id in
+                    try await MusicProviderContext.scope(pageProvider) {
+                        if id < 0 { return try await PlatformMusicAPI.shared.playlistDetail(id: id) }
+                        return try await MusicAPI.playlistDetail(id: id)
+                    }
+                },
+                tracksLoader: { ids in
+                    try await MusicProviderContext.scope(pageProvider) {
+                        try await MusicAPI.songDetails(ids: ids)
+                    }
+                }))
+        } else {
+            _model = StateObject(wrappedValue: PlaylistContent(playlistID: playlistID))
+        }
     }
 
     private var isOwnPlaylist: Bool {

@@ -26,7 +26,7 @@ struct NowPlayingArtworkView: View {
             if settings.openAlbumOnArtworkClick,
                let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
                 Button {
-                    onOpenDestination(.album(album.id))
+                    onOpenDestination(.album(album.id, nil))
                 } label: {
                     artworkSurface(size: size, cornerRadius: cornerRadius)
                 }

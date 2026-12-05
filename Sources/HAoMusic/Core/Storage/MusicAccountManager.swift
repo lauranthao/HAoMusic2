@@ -318,6 +318,30 @@ final class MusicAccountManager: ObservableObject {
         isSwitching = true
         defer { isSwitching = false }
         // Persist before replacing a session; keychain failure leaves the current login intact.
+        try useSession(of: item)
+        await activate(item.provider)
+    }
+
+    // MARK: - Aggregate session model (Phase 5, N2)
+
+    /// Makes a saved account the base one: the account behind single-account pages.
+    /// Songs of every platform stay playable, so the queue is left alone.
+    func makeBase(_ item: MusicAccount) async throws {
+        guard !isSwitching, item.id != currentID else { return }
+        try await select(item)
+    }
+
+    /// Puts an account's session in use on its platform, keeping the replaced one switchable.
+    /// No platform switch, no library wipe: this is how aggregate loads reach a
+    /// non-base platform without disturbing the base.
+    func useSession(of item: MusicAccount) throws {
+        // A session in use may be newer than the saved copy.
+        guard liveUserID(of: item.provider) != item.userID else { return }
+        syncLiveSession(of: item.provider)
+        try restoreSession(of: item)
+    }
+
+    private func restoreSession(of item: MusicAccount) throws {
         switch item.provider {
         case .netease: try MusicClient.shared.replaceAuthentication(with: item.credentials)
         case .qq: QQMusicAuth.shared.importCookies(item.credentials, nickname: item.nickname)
@@ -325,7 +349,54 @@ final class MusicAccountManager: ObservableObject {
         case .bodian: try BodianMusicAPI.shared.restore(item.credentials)
         case .kugou: KugouMusicAuth.shared.restore(item.credentials)
         }
-        await activate(item.provider)
+    }
+
+    /// The account each platform's own session belongs to, whether or not it is active.
+    func liveUserID(of provider: MusicProvider) -> String? {
+        let userID: String
+        switch provider {
+        case .netease:
+            // NetEase sessions carry no user ID; the saved account with this token is the owner.
+            guard MusicClient.shared.isLoggedIn,
+                  let token = MusicClient.shared.authenticationCookies()["MUSIC_U"] else { return nil }
+            userID = accounts.first { $0.provider == .netease && $0.credentials["MUSIC_U"] == token }?.userID ?? ""
+        case .qq: userID = QQMusicAuth.shared.isLoggedIn ? QQMusicAuth.shared.uin : ""
+        case .qishui: userID = QishuiMusicAPI.shared.isLoggedIn ? QishuiMusicAPI.shared.userID : ""
+        case .bodian: userID = BodianMusicAPI.shared.isLoggedIn ? BodianMusicAPI.shared.userID : ""
+        case .kugou: userID = KugouMusicAuth.shared.isLoggedIn ? KugouMusicAuth.shared.userId : ""
+        }
+        return userID.isEmpty ? nil : userID
+    }
+
+    /// Aggregation uses every saved platform, so each needs a live session.
+    /// Only installs the last saved account when the platform has no live
+    /// session, or the live one is not a saved account; never touches the
+    /// base platform, and never switches anything.
+    func restoreInactiveSessions() {
+        for provider in MusicProvider.allCases where provider != AccountStore.shared.provider {
+            let saved = accounts.filter { $0.provider == provider }
+            guard let last = saved.last else { continue }
+            if let live = liveUserID(of: provider), saved.contains(where: { $0.userID == live }) { continue }
+            try? restoreSession(of: last)
+        }
+    }
+
+    /// Keeps a renewed session in the saved list while its platform is not active.
+    func syncLiveSession(of provider: MusicProvider) {
+        guard let live = liveUserID(of: provider),
+              let index = accounts.firstIndex(where: { $0.provider == provider && $0.userID == live }) else { return }
+        let credentials: [String: String]
+        switch provider {
+        case .netease: credentials = MusicClient.shared.authenticationCookies()
+        case .qq: credentials = QQMusicAuth.shared.exportedCredentials
+        case .qishui: credentials = QishuiMusicAPI.shared.credentials
+        case .bodian: credentials = BodianMusicAPI.shared.credentials
+        case .kugou: credentials = KugouMusicAuth.shared.exportedCredentials
+        }
+        guard accounts[index].credentials != credentials else { return }
+        var next = accounts
+        next[index].credentials = credentials
+        try? persist(next)
     }
     func saveAndActivate(provider: MusicProvider, credentials: [String: String], nickname: String) async throws {
         guard provider != .netease, !isSwitching else { throw MusicProviderError.unsupported }

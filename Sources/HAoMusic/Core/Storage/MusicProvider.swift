@@ -45,7 +45,21 @@ final class MusicProviderContext: @unchecked Sendable {
         self.provider = provider ?? MusicProvider(rawValue: defaults.string(forKey: "music.provider") ?? "") ?? .netease
     }
     private var revision = UUID()
-    var current: MusicProvider { lock.withLock { provider } }
+    /// Aggregated loading talks to several platforms at once. Work inside a scope
+    /// reads its own platform as `current`; everything else keeps the active one.
+    /// (Phase 5, N2: the TaskLocal scoped provider context. The base provider
+    /// is untouched — `activate` still moves it, and a scope never does.)
+    @TaskLocal static var scoped: MusicProvider?
+    var current: MusicProvider { Self.scoped ?? lock.withLock { provider } }
+
+    /// Runs `operation` with `provider` as the current platform, for
+    /// aggregate loads that fan out across platforms without switching
+    /// the base. The scope only affects `current` lookups inside the
+    /// operation; `activate` still changes the stored base.
+    static func scope<T>(_ provider: MusicProvider, isolation: isolated (any Actor)? = #isolation,
+                         _ operation: () async throws -> T) async rethrows -> T {
+        try await $scoped.withValue(provider, operation: operation, isolation: isolation)
+    }
     var authenticationKey: String? {
         "\(current.rawValue):\(ticket):\(current == .netease ? MusicClient.shared.authenticationFingerprint ?? "guest" : "platform")"
     }

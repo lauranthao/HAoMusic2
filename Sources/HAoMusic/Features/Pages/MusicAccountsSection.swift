@@ -18,6 +18,9 @@ final class MusicAccountsPresentation: ObservableObject {
 struct MusicAccountsSection: View {
     @ObservedObject private var manager = MusicAccountManager.shared
     @ObservedObject var presentation: MusicAccountsPresentation
+    /// Aggregate mode (Phase 5, N2): the cards' switches enable/disable
+    /// each account for aggregate browsing.
+    @ObservedObject private var mode = AggregateMode.shared
     /// The listener's platform order (Phase 4, N17): the card row
     /// follows it, so reordering in 排序与优选 moves the cards.
     @ObservedObject private var orderStore = PlatformOrderStore.shared
@@ -111,34 +114,54 @@ struct MusicAccountsSection: View {
         }
     }
 
+    /// The card is two tap targets, not one: the top half switches the
+    /// base account, the switch below enables/disables this account for
+    /// aggregate browsing. (A Toggle inside the card's onTapGesture would
+    /// fire both actions on one tap.)
     private func accountCard(_ item: MusicAccount) -> some View {
         let isCurrent = manager.currentID == item.id
         return VStack(spacing: Theme.Spacing.small) {
-            CachedAsyncImage(url: item.avatarURL.flatMap(URL.init(string:))) {
-                ZStack {
-                    Circle().fill(.quaternary.opacity(0.5))
-                    Text(String(item.nickname.prefix(1)))
-                        .font(Theme.Typography.sectionTitle)
-                        .foregroundStyle(.secondary)
+            Button {
+                guard !isCurrent else { return }
+                Task { await perform { try await manager.select(item) } }
+            } label: {
+                VStack(spacing: Theme.Spacing.small) {
+                    CachedAsyncImage(url: item.avatarURL.flatMap(URL.init(string:))) {
+                        ZStack {
+                            Circle().fill(.quaternary.opacity(0.5))
+                            Text(String(item.nickname.prefix(1)))
+                                .font(Theme.Typography.sectionTitle)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 72, height: 72)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(isCurrent ? Theme.accent : .clear, lineWidth: 2))
+                    .overlay(alignment: .bottomTrailing) {
+                        if isCurrent {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white, Theme.accent)
+                        }
+                    }
+                    .padding(.top, Theme.Spacing.tight)
+                    Text(item.nickname).font(Theme.Typography.secondary.weight(.semibold)).lineLimit(1)
+                    Text(item.provider.name).font(Theme.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(membershipTitle(item))
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(item.membership?.membership.isMember == true ? Theme.accentText : .secondary)
+                        .lineLimit(1)
                 }
             }
-            .frame(width: 72, height: 72)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(isCurrent ? Theme.accent : .clear, lineWidth: 2))
-            .overlay(alignment: .bottomTrailing) {
-                if isCurrent {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.white, Theme.accent)
-                }
-            }
-            .padding(.top, Theme.Spacing.tight)
-            Text(item.nickname).font(Theme.Typography.secondary.weight(.semibold)).lineLimit(1)
-            Text(item.provider.name).font(Theme.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(membershipTitle(item))
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(item.membership?.membership.isMember == true ? Theme.accentText : .secondary)
-                .lineLimit(1)
+            .buttonStyle(.plain)
+            Toggle("启用", isOn: Binding(
+                get: { mode.isUsing(item) },
+                set: { _ in Task { await perform { try await mode.toggle(item) } } }
+            ))
+            .font(Theme.Typography.caption)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(manager.isSwitching)
         }
         .padding(.bottom, Theme.Spacing.tight)
         .padding(Theme.Spacing.control)
@@ -148,21 +171,11 @@ struct MusicAccountsSection: View {
         .overlay(alignment: .topLeading) {
             AccountValidityBadge(status: manager.validity(for: item)).padding(Theme.Spacing.control)
         }
-        .overlay(alignment: .topTrailing) {
-            Button(role: .destructive) { presentation.pendingRemoval = item } label: {
-                Image(systemName: "minus.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .padding(Theme.Spacing.small)
-            .accessibilityLabel("移除\(item.nickname)")
-        }
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous))
-        .onTapGesture {
-            guard !isCurrent else { return }
-            Task { await perform { try await manager.select(item) } }
-        }
         .contextMenu {
             if !isCurrent { Button("切换到此账号", systemImage: "arrow.left.arrow.right") { Task { await perform { try await manager.select(item) } } } }
+            // Removal lives only here now (Phase 5, N2): the red minus
+            // button on the card is gone.
             Button("移除账号", systemImage: "minus.circle", role: .destructive) { presentation.pendingRemoval = item }
         }
         .accessibilityElement(children: .contain)
@@ -177,28 +190,38 @@ struct MusicAccountsSection: View {
     }
 
     /// A blank card for a platform with no account: tapping browses it as a guest,
-    /// and its login button adds an account for that platform.
+    /// and its login button adds an account for that platform. Same two-target
+    /// shape as the account card: the top half browses as a guest, the switch
+    /// below enables/disables guest browsing for aggregate mode.
     private func guestCard(_ provider: MusicProvider) -> some View {
         let isCurrent = manager.isBrowsingAsGuest(provider)
         return VStack(spacing: Theme.Spacing.small) {
-            ZStack {
-                Circle().strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                Image(systemName: "person.fill")
-                    .font(Theme.Typography.sectionTitle)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(width: 72, height: 72)
-            .overlay(Circle().strokeBorder(isCurrent ? Theme.accent : .clear, lineWidth: 2))
-            .overlay(alignment: .bottomTrailing) {
-                if isCurrent {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.white, Theme.accent)
+            Button {
+                guard !isCurrent else { return }
+                Task { await perform { try await manager.browseAsGuest(provider) } }
+            } label: {
+                VStack(spacing: Theme.Spacing.small) {
+                    ZStack {
+                        Circle().strokeBorder(.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        Image(systemName: "person.fill")
+                            .font(Theme.Typography.sectionTitle)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(width: 72, height: 72)
+                    .overlay(Circle().strokeBorder(isCurrent ? Theme.accent : .clear, lineWidth: 2))
+                    .overlay(alignment: .bottomTrailing) {
+                        if isCurrent {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white, Theme.accent)
+                        }
+                    }
+                    .padding(.top, Theme.Spacing.tight)
+                    Text(isCurrent ? "游客" : "未登录").font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(provider.name).font(Theme.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .padding(.top, Theme.Spacing.tight)
-            Text(isCurrent ? "游客" : "未登录").font(Theme.Typography.secondary.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-            Text(provider.name).font(Theme.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
+            .buttonStyle(.plain)
             if provider.supports(.login) {
                 Button("登录") { presentation.addingProvider = provider }
                     .font(Theme.Typography.caption.weight(.semibold))
@@ -206,6 +229,14 @@ struct MusicAccountsSection: View {
                     .buttonStyle(.borderless)
                     .lineLimit(1)
             }
+            Toggle("启用", isOn: Binding(
+                get: { mode.isUsingGuest(provider) },
+                set: { _ in mode.toggleGuest(provider) }
+            ))
+            .font(Theme.Typography.caption)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(manager.isSwitching)
         }
         .padding(.bottom, Theme.Spacing.tight)
         .padding(Theme.Spacing.control)
@@ -215,10 +246,6 @@ struct MusicAccountsSection: View {
             .strokeBorder(isCurrent ? Theme.accent.opacity(0.6) : Color.secondary.opacity(0.2),
                           style: StrokeStyle(lineWidth: 1, dash: isCurrent ? [] : [5, 4])))
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.detail, style: .continuous))
-        .onTapGesture {
-            guard !isCurrent else { return }
-            Task { await perform { try await manager.browseAsGuest(provider) } }
-        }
         .contextMenu {
             if !isCurrent {
                 Button("以游客身份浏览", systemImage: "arrow.left.arrow.right") {

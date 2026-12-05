@@ -1,6 +1,9 @@
 import SwiftUI
 
-/// 我的收藏 — liked albums and followed artists.
+/// 我的收藏 — collected albums and followed artists, merged across the
+/// enabled platforms (Phase 5, N10): the same album or artist on several
+/// platforms is one card, linked under its lead provider, with every
+/// platform that has it shown in the subtitle.
 enum CollectionTab: String, CaseIterable, Identifiable {
     case albums = "专辑"
     case artists = "歌手"
@@ -18,13 +21,32 @@ struct CollectionsView: View {
 
     @State private var tab: CollectionTab
     @State private var isLoading = true
+    @State private var providerFilter: MusicProvider?
     /// Scroll position for the root ScrollView (pop-back jump): the
     /// `.scrollPosition` anchor (build 6) did not hold on device, so the
     /// page keeps its offset at the UIKit level instead — see
     /// ScrollOffsetKeeper.
     @StateObject private var offsetKeeper = ScrollOffsetKeeper()
+    @StateObject private var collections = AggregateCollections()
+    @ObservedObject private var mode = AggregateMode.shared
 
     @EnvironmentObject private var account: AccountStore
+
+    /// Platforms that can supply this tab's collections, in the user's order.
+    private var filterProviders: [MusicProvider] {
+        let feature: MusicServiceFeature = tab == .albums ? .collectionAlbums : .collectionArtists
+        return mode.browsingProviders.filter { $0.supports(feature) }
+    }
+
+    private var filteredAlbums: [CollectedItem<AlbumSummary>] {
+        guard let providerFilter else { return collections.albums }
+        return collections.albums.filter { $0.platforms.contains(providerFilter) }
+    }
+
+    private var filteredArtists: [CollectedItem<ArtistSummary>] {
+        guard let providerFilter else { return collections.artists }
+        return collections.artists.filter { $0.platforms.contains(providerFilter) }
+    }
 
     var body: some View {
         ScrollView {
@@ -37,14 +59,30 @@ struct CollectionsView: View {
                     .padding(.horizontal, Theme.Layout.contentInset)
                     .padding(.top, Theme.Layout.pageTopPadding)
                 #endif
-                Picker("", selection: $tab) {
-                    ForEach(CollectionTab.allCases) { tab in
-                        Text(LocalizedStringKey(tab.rawValue)).tag(tab)
+                HStack {
+                    Picker("", selection: $tab) {
+                        ForEach(CollectionTab.allCases) { tab in
+                            Text(LocalizedStringKey(tab.rawValue)).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 180)
+                    if filterProviders.count > 1 {
+                        Menu {
+                            Button("全部平台") { providerFilter = nil }
+                            ForEach(filterProviders, id: \.self) { provider in
+                                Button(provider.name) { providerFilter = provider }
+                            }
+                        } label: {
+                            Label(providerFilter?.name ?? String(localized: "全部平台"), systemImage: "chevron.up.chevron.down")
+                                .font(Theme.Typography.secondary)
+                                .foregroundStyle(Theme.accentText)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("collectionsProviderFilter")
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
                 .padding(.horizontal, Theme.Layout.contentInset)
                 #if os(macOS)
                 // iOS drops this: the in-content "我的收藏" title header
@@ -52,45 +90,49 @@ struct CollectionsView: View {
                 .padding(.top, Theme.Spacing.control)
                 #endif
 
-                if isLoading, account.likedAlbums.isEmpty, account.likedArtists.isEmpty {
+                if isLoading, collections.albums.isEmpty, collections.artists.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
-                } else if let sublistsError = account.sublistsErrorMessage,
-                          account.likedAlbums.isEmpty, account.likedArtists.isEmpty {
-                    // 失败但有旧收藏时保留旧内容（与最近播放页一致）：
-                    // 只有两边都空才整页报错 + 重试。
-                    ErrorStateView(message: sublistsError) { Task { await load() } }
+                } else if !collections.failures.isEmpty,
+                          collections.albums.isEmpty, collections.artists.isEmpty {
+                    // Every platform failed: whole-page error + retry.
+                    // A partial failure keeps the loaded cards and only
+                    // footnotes the missing platform below.
+                    ErrorStateView(message: collections.failures.values.first ?? "") { Task { await load() } }
                         .frame(minHeight: 300)
                 } else {
                     switch tab {
                     case .albums:
-                        if account.likedAlbums.isEmpty {
+                        if filteredAlbums.isEmpty {
                             EmptyStateView(icon: "square.stack", title: "还没有收藏专辑")
                                 .frame(minHeight: 300)
                         } else {
                             CardGrid(minWidth: Theme.Layout.cardSize) {
-                                ForEach(Array(account.likedAlbums.enumerated()), id: \.element.id) { index, album in
-                                    NavigationLink(value: Destination.album(album.id, nil)) {
+                                ForEach(Array(filteredAlbums.enumerated()), id: \.element.id) { index, collected in
+                                    let album = collected.item
+                                    NavigationLink(value: Destination.album(album.id, collected.hits.first?.provider)) {
                                         CoverCardBody(
                                             coverURL: album.picUrl?.resizedImageURL(512),
                                             title: album.name,
-                                            subtitle: album.artistName
+                                            subtitle: [album.artistName, collected.platforms.map(\.shortName).joined(separator: "/")]
+                                                .filter { !$0.isEmpty }.joined(separator: " · ")
                                         )
                                     }
                                     .buttonStyle(.interactiveCard)
-                                    .staggeredAppearance(index: index, id: "collection-album-\(album.id)")
+                                    .staggeredAppearance(index: index, id: "collection-album-\(collected.id)")
                                 }
                             }
                             .padding(.horizontal, Theme.Layout.contentInset)
                         }
                     case .artists:
-                        if account.likedArtists.isEmpty {
+                        if filteredArtists.isEmpty {
                             EmptyStateView(icon: "music.microphone", title: "还没有关注歌手")
                                 .frame(minHeight: 300)
                         } else {
                             CardGrid(minWidth: Theme.Layout.cardSize) {
-                                ForEach(Array(account.likedArtists.enumerated()), id: \.element.id) { index, artist in
-                                    NavigationLink(value: Destination.artist(artist.id, nil)) {
+                                ForEach(Array(filteredArtists.enumerated()), id: \.element.id) { index, collected in
+                                    let artist = collected.item
+                                    NavigationLink(value: Destination.artist(artist.id, collected.hits.first?.provider)) {
                                         VStack(spacing: 10) {
                                             RetryableArtworkImage(url: artist.picUrl?.resizedImageURL(384))
                                                 .frame(width: 128, height: 128)
@@ -100,16 +142,27 @@ struct CollectionsView: View {
                                                 .font(Theme.Typography.artistName)
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
+                                            Text(collected.platforms.map(\.shortName).joined(separator: "/"))
+                                                .font(Theme.Typography.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
                                         }
                                         .frame(width: 140)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.interactiveCard)
-                                    .staggeredAppearance(index: index, id: "collection-artist-\(artist.id)")
+                                    .staggeredAppearance(index: index, id: "collection-artist-\(collected.id)")
                                 }
                             }
                             .padding(.horizontal, Theme.Layout.contentInset)
                         }
+                    }
+                    if !collections.failures.isEmpty {
+                        Text(collections.failures.keys.map(\.name).sorted().joined(separator: "、") + "收藏加载失败")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, Theme.Layout.contentInset)
                     }
                 }
                 PlayerClearanceSpacer()
@@ -127,12 +180,23 @@ struct CollectionsView: View {
         .task {
             await load()
         }
+        .onChange(of: mode.browsingProviders) { _, _ in
+            Task { await collections.refresh() }
+        }
+        .onChange(of: filterProviders) { _, _ in
+            if let filter = providerFilter, !filterProviders.contains(filter) {
+                providerFilter = nil
+            }
+        }
     }
 
     /// The page's only load path: initial load and error retry share it.
+    /// The base platform's own sublists still refresh: other pages read
+    /// them when aggregate browsing is off.
     private func load() async {
         isLoading = true
         await account.refreshSublists()
+        await collections.refresh()
         isLoading = false
     }
 }

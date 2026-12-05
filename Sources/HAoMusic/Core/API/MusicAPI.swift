@@ -185,6 +185,50 @@ enum MusicAPI {
         let hasMore: Bool?
     }
 
+    /// Pages a NetEase sublist (albums, artists) past its 500-item first
+    /// page: keep fetching until the server says there is no more, a page
+    /// comes back empty, or the safety cap is reached. Non-NetEase
+    /// platforms return their single page as-is — their endpoints have no
+    /// pagination to walk.
+    /// (Phase 5, N10: likedAlbums/likedArtists used to take only the first
+    /// page — hasMore was decoded but never followed, so collections over
+    /// 500 items were silently cut off.)
+    static func fetchAllSublist<Item: Decodable>(fetch: (Int, Int) async throws -> SublistResponse<Item>) async throws -> [Item] {
+        var all: [Item] = []
+        var offset = 0
+        while all.count < 5000 {
+            let page = try await fetch(500, offset)
+            all.append(contentsOf: page.data)
+            if page.hasMore != true || page.data.isEmpty { break }
+            offset += page.data.count
+        }
+        return all
+    }
+
+    /// Every collected album, not just the first 500 (NetEase pages; the
+    /// other platforms return their whole single page).
+    static func likedAlbumsAll() async throws -> [AlbumSummary] {
+        if MusicProviderContext.shared.current == .netease {
+            return try await fetchAllSublist { limit, offset in
+                try await eapi(SublistResponse<AlbumSummary>.self, "/album/sublist",
+                               ["limit": limit, "offset": offset, "total": true])
+            }
+        }
+        return try await likedAlbums()
+    }
+
+    /// Every followed artist, not just the first 500 (NetEase pages; the
+    /// other platforms return their whole single page).
+    static func likedArtistsAll() async throws -> [ArtistSummary] {
+        if MusicProviderContext.shared.current == .netease {
+            return try await fetchAllSublist { limit, offset in
+                try await eapi(SublistResponse<ArtistSummary>.self, "/artist/sublist",
+                               ["limit": limit, "offset": offset, "total": true])
+            }
+        }
+        return try await likedArtists()
+    }
+
     static func likedAlbums(limit: Int = 500, offset: Int = 0) async throws -> [AlbumSummary] {
         if MusicProviderContext.shared.current == .qq { return try await PlatformMusicAPI.shared.likedQQAlbums() }
         if MusicProviderContext.shared.current == .qishui { return try await PlatformMusicAPI.shared.qishuiLikedAlbums() }

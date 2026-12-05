@@ -24,6 +24,10 @@ struct IOSLibraryView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var localMusic = LocalMusicStore.shared
     @ObservedObject private var smartPlaylists = SmartPlaylistStore.shared
+    /// Aggregate browsing (Phase 5, N2): the merged library. Off = the
+    /// current platform only, exactly as before.
+    @ObservedObject private var mode = AggregateMode.shared
+    @StateObject private var collections = AggregateCollections()
     /// The local recents store the shelf reads directly in local mode.
     @ObservedObject private var localHistory = LocalPlaybackHistory.shared
     /// Which recents source the shelf shows (local by default).
@@ -106,6 +110,18 @@ struct IOSLibraryView: View {
                 quickGrid
                     .padding(.horizontal, Theme.Layout.contentInset)
 
+                // Aggregate browsing (Phase 5, N2): one switch for the
+                // whole library — merged collections, per-platform
+                // playlist groups. Per-platform homes stay as they are.
+                if mode.providers.count > 1 {
+                    Picker("音乐库", selection: $mode.isAggregateBrowsing) {
+                        Text("当前平台").tag(false)
+                        Text("全部平台").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
+
                 if showsRecentsSection {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         // No trailing closure with largeTitle: the action
@@ -160,7 +176,23 @@ struct IOSLibraryView: View {
                         }
                         .padding(.horizontal, Theme.Layout.contentInset)
 
-                        if phoneCreatedPlaylists.isEmpty {
+                        if mode.isAggregateBrowsing {
+                            ForEach(mode.providers, id: \.self) { provider in
+                                let lists = mode.createdPlaylists(of: provider)
+                                if !lists.isEmpty {
+                                    VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                                        Text(provider.name)
+                                            .font(Theme.Typography.secondary)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, Theme.Layout.contentInset)
+                                        createdPlaylistList(lists, provider: provider)
+                                    }
+                                }
+                            }
+                            if mode.providers.allSatisfy({ mode.createdPlaylists(of: $0).isEmpty }) {
+                                ShelfEmptyRow(title: "还没有创建歌单")
+                            }
+                        } else if phoneCreatedPlaylists.isEmpty {
                             ShelfEmptyRow(title: "还没有创建歌单")
                         } else {
                             createdPlaylistList(phoneCreatedPlaylists)
@@ -170,7 +202,23 @@ struct IOSLibraryView: View {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         SectionHeader(title: "收藏的歌单", action: { openDestination(.librarySection(.subscribedPlaylists)) }, largeTitle: true)
                             .padding(.horizontal, Theme.Layout.contentInset)
-                        if account.subscribedPlaylists.isEmpty {
+                        if mode.isAggregateBrowsing {
+                            ForEach(mode.providers, id: \.self) { provider in
+                                let lists = mode.subscribedPlaylists(of: provider)
+                                if !lists.isEmpty {
+                                    VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                                        Text(provider.name)
+                                            .font(Theme.Typography.secondary)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, Theme.Layout.contentInset)
+                                        playlistShelf(lists, provider: provider)
+                                    }
+                                }
+                            }
+                            if mode.providers.allSatisfy({ mode.subscribedPlaylists(of: $0).isEmpty }) {
+                                ShelfEmptyRow(title: "暂无收藏歌单")
+                            }
+                        } else if account.subscribedPlaylists.isEmpty {
                             ShelfEmptyRow(title: "暂无收藏歌单")
                         } else {
                             playlistShelf(account.subscribedPlaylists)
@@ -205,7 +253,13 @@ struct IOSLibraryView: View {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         SectionHeader(title: "收藏的专辑", action: { openDestination(.collections(.albums)) }, largeTitle: true)
                             .padding(.horizontal, Theme.Layout.contentInset)
-                        if account.likedAlbums.isEmpty {
+                        if mode.isAggregateBrowsing {
+                            if collections.albums.isEmpty {
+                                ShelfEmptyRow(title: "还没有收藏专辑")
+                            } else {
+                                aggregateAlbumShelf(collections.albums)
+                            }
+                        } else if account.likedAlbums.isEmpty {
                             ShelfEmptyRow(title: "还没有收藏专辑")
                         } else {
                             albumShelf(account.likedAlbums)
@@ -215,7 +269,13 @@ struct IOSLibraryView: View {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         SectionHeader(title: "收藏的歌手", action: { openDestination(.collections(.artists)) }, largeTitle: true)
                             .padding(.horizontal, Theme.Layout.contentInset)
-                        if account.likedArtists.isEmpty {
+                        if mode.isAggregateBrowsing {
+                            if collections.artists.isEmpty {
+                                ShelfEmptyRow(title: "还没有收藏歌手")
+                            } else {
+                                aggregateArtistShelf(collections.artists)
+                            }
+                        } else if account.likedArtists.isEmpty {
                             ShelfEmptyRow(title: "还没有收藏歌手")
                         } else {
                             artistShelf(account.likedArtists)
@@ -244,6 +304,19 @@ struct IOSLibraryView: View {
         .task(id: "\(account.provider.rawValue)-\(recentsSource.effectiveKind(for: account.provider))") {
             await smartPlaylists.refresh()
             await loadRecents()
+        }
+        .task(id: mode.isAggregateBrowsing) {
+            if mode.isAggregateBrowsing {
+                await mode.refresh()
+                await collections.refresh()
+            }
+        }
+        .onChange(of: mode.browsingProviders) { _, _ in
+            // A platform was enabled/disabled in settings while this page
+            // was open: reload the aggregate data.
+            if mode.isAggregateBrowsing {
+                Task { await mode.refresh(); await collections.refresh() }
+            }
         }
         .onReceive(localHistory.$records) { _ in
             // A new local record also refreshes the smart-playlist
@@ -542,10 +615,10 @@ struct IOSLibraryView: View {
         smartPlaylists.applyRecents(plays)
     }
 
-    private func createdPlaylistList(_ playlists: [PlaylistSummary]) -> some View {
+    private func createdPlaylistList(_ playlists: [PlaylistSummary], provider: MusicProvider? = nil) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(playlists.enumerated()), id: \.element.id) { index, playlist in
-                NavigationLink(value: Destination.playlist(playlist.id)) {
+                NavigationLink(value: Destination.playlist(playlist.id, provider)) {
                     HStack(spacing: Theme.Spacing.small) {
                         CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
                             .frame(width: 56, height: 56)
@@ -623,11 +696,11 @@ struct IOSLibraryView: View {
         .padding(.horizontal, Theme.Layout.contentInset)
     }
 
-    private func playlistShelf(_ playlists: [PlaylistSummary]) -> some View {
+    private func playlistShelf(_ playlists: [PlaylistSummary], provider: MusicProvider? = nil) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(playlists) { playlist in
-                    NavigationLink(value: Destination.playlist(playlist.id)) {
+                    NavigationLink(value: Destination.playlist(playlist.id, provider)) {
                         CoverCardBody(
                             coverURL: playlist.coverURL?.resizedImageURL(384),
                             title: playlist.name,
@@ -640,6 +713,63 @@ struct IOSLibraryView: View {
                 }
             }
             .frame(height: Theme.Layout.coverShelfHeight)
+            .padding(.horizontal, Theme.Layout.contentInset)
+        }
+    }
+
+    /// Merged album shelf (aggregate browsing): one card per album across
+    /// platforms, linked under its lead provider, with every platform that
+    /// has it in the subtitle — provenance stays visible.
+    private func aggregateAlbumShelf(_ albums: [CollectedItem<AlbumSummary>]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: Theme.Spacing.component) {
+                ForEach(albums) { collected in
+                    let album = collected.item
+                    NavigationLink(value: Destination.album(album.id, collected.hits.first?.provider)) {
+                        CoverCardBody(
+                            coverURL: album.picUrl?.resizedImageURL(384),
+                            title: album.name,
+                            subtitle: [album.artistName, collected.platforms.map(\.shortName).joined(separator: "/")]
+                                .filter { !$0.isEmpty }.joined(separator: " · "),
+                            titleLineLimit: Theme.Layout.shelfTitleLineLimit,
+                            titleFont: Theme.Typography.homeCardTitle
+                        )
+                    }
+                    .buttonStyle(.interactiveCard)
+                }
+            }
+            .frame(height: Theme.Layout.coverShelfHeight)
+            .padding(.horizontal, Theme.Layout.contentInset)
+        }
+    }
+
+    /// Merged artist shelf (aggregate browsing): same shape as `artistShelf`,
+    /// linked under the lead provider, with the platforms under the name.
+    private func aggregateArtistShelf(_ artists: [CollectedItem<ArtistSummary>]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: Theme.Spacing.component) {
+                ForEach(artists) { collected in
+                    let artist = collected.item
+                    NavigationLink(value: Destination.artist(artist.id, collected.hits.first?.provider)) {
+                        VStack(spacing: 10) {
+                            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
+                                .frame(width: 128, height: 128)
+                                .clipShape(Circle())
+                                .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                            Text(artist.name)
+                                .font(Theme.Typography.artistName)
+                                .lineLimit(1)
+                            Text(collected.platforms.map(\.shortName).joined(separator: "/"))
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 140)
+                    }
+                    .buttonStyle(.interactiveCard)
+                }
+            }
+            .frame(height: Theme.Layout.artistShelfHeight)
             .padding(.horizontal, Theme.Layout.contentInset)
         }
     }
@@ -697,6 +827,7 @@ struct LibrarySectionView: View {
     let section: LibrarySection
 
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var mode = AggregateMode.shared
 
     /// Scroll position for the root ScrollView (pop-back jump, chen's
     /// video, 2026-12-03): after popping from a playlist detail, the
@@ -711,6 +842,16 @@ struct LibrarySectionView: View {
         switch section {
         case .createdPlaylists: return account.createdPlaylists
         case .subscribedPlaylists: return account.subscribedPlaylists
+        }
+    }
+
+    /// Per-provider groups (aggregate browsing), in the user's order.
+    private var groupedPlaylists: [(provider: MusicProvider, playlists: [PlaylistSummary])] {
+        mode.providers.compactMap { provider in
+            let lists = section == .createdPlaylists
+                ? mode.createdPlaylists(of: provider)
+                : mode.subscribedPlaylists(of: provider)
+            return lists.isEmpty ? nil : (provider, lists)
         }
     }
 
@@ -734,7 +875,28 @@ struct LibrarySectionView: View {
                 PageTitleHeader(title: sectionTitle)
                     .padding(.bottom, Theme.Layout.sectionSpacing - Theme.Spacing.control)
 
-                if playlists.isEmpty {
+                if mode.isAggregateBrowsing {
+                    if groupedPlaylists.isEmpty {
+                        Text(section == .createdPlaylists ? String(localized: "还没有创建歌单") : String(localized: "暂无收藏歌单"))
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, Theme.Layout.emptyStateInset)
+                    } else {
+                        ForEach(groupedPlaylists, id: \.provider) { group in
+                            Text(group.provider.name)
+                                .font(Theme.Typography.secondary)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, Theme.Spacing.component)
+                            ForEach(Array(group.playlists.enumerated()), id: \.element.id) { index, playlist in
+                                sectionPlaylistRow(playlist, provider: group.provider)
+                                if index < group.playlists.count - 1 {
+                                    Divider()
+                                }
+                            }
+                        }
+                    }
+                } else if playlists.isEmpty {
                     Text(section == .createdPlaylists ? String(localized: "还没有创建歌单") : String(localized: "暂无收藏歌单"))
                         .font(Theme.Typography.secondary)
                         .foregroundStyle(.secondary)
@@ -742,7 +904,7 @@ struct LibrarySectionView: View {
                         .padding(.top, Theme.Layout.emptyStateInset)
                 } else {
                     ForEach(Array(playlists.enumerated()), id: \.element.id) { index, playlist in
-                        NavigationLink(value: Destination.playlist(playlist.id)) {
+                        NavigationLink(value: Destination.playlist(playlist.id, nil)) {
                             HStack(spacing: Theme.Spacing.small) {
                                 CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
                                     .frame(width: 56, height: 56)
@@ -785,6 +947,41 @@ struct LibrarySectionView: View {
         #if os(macOS)
         .navigationTitle(sectionTitle)
         #endif
+        .task {
+            if mode.isAggregateBrowsing {
+                await mode.refresh()
+            }
+        }
+    }
+
+    /// One playlist row (aggregate browsing): same 56pt row shape as the
+    /// single-platform list above, linked under its platform.
+    private func sectionPlaylistRow(_ playlist: PlaylistSummary, provider: MusicProvider) -> some View {
+        NavigationLink(value: Destination.playlist(playlist.id, provider)) {
+            HStack(spacing: Theme.Spacing.small) {
+                CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(playlist.name)
+                        .font(Theme.Typography.trackTitle)
+                        .lineLimit(1)
+                    Text("\(playlist.trackCount) 首")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+            .padding(.vertical, Theme.Spacing.control)
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -817,7 +817,7 @@ final class PlatformMusicAPI {
 
     func collectionAlbums() async throws -> [AlbumSummary] {
         switch provider {
-        case .netease: return try await MusicAPI.likedAlbums()
+        case .netease: return try await MusicAPI.likedAlbumsAll()  // Pages past 500 (Phase 5, N10)
         case .qq: return try registerProviderAlbums(try await QQMusicAPI.shared.favoriteAlbums())
         case .bodian: return try await bodianCollectedAlbums()
         case .qishui: return try await qishuiLikedAlbums()
@@ -827,7 +827,7 @@ final class PlatformMusicAPI {
 
     func collectionArtists() async throws -> [ArtistSummary] {
         switch provider {
-        case .netease: return try await MusicAPI.likedArtists()
+        case .netease: return try await MusicAPI.likedArtistsAll()  // Pages past 500 (Phase 5, N10)
         case .qq: return try registerProviderArtists(try await QQMusicAPI.shared.followedArtists())
         case .kugou: return try await followedKugouArtists()
         case .bodian: return try registerProviderArtists(try await BodianMusicAPI.shared.followedArtists(), provider: .bodian)

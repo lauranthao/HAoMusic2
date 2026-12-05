@@ -298,7 +298,7 @@ struct HomeView: View {
                 Shelf(title: "推荐歌手", largeTitle: true, rowHeight: Self.homeArtistShelfHeight) {
                     ForEach(model.topArtists) { artist in
                         ArtistCard(artist: artist, size: 160) {
-                            openDestination(.artist(artist.id))
+                            openDestination(.artist(artist.id, nil))
                         }
                     }
                 }
@@ -457,7 +457,7 @@ struct HomeView: View {
     // MARK: - Cards
 
     private func playlistCard(_ playlist: PlaylistSummary) -> some View {
-        NavigationLink(value: Destination.playlist(playlist.id)) {
+        NavigationLink(value: Destination.playlist(playlist.id, nil)) {
             CoverCardBody(
                 coverURL: playlist.coverURL?.resizedImageURL(384),
                 title: playlist.name,

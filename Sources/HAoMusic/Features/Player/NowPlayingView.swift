@@ -1318,7 +1318,7 @@ struct NowPlayingView: View {
     private func onTapImmersiveArtwork() {
         if settings.openAlbumOnArtworkClick,
            let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
-            onOpenDestination(.album(album.id))
+            onOpenDestination(.album(album.id, nil))
         } else {
             showImmersiveLyrics()
         }

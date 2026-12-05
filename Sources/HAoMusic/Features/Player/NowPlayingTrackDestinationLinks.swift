@@ -34,7 +34,7 @@ struct NowPlayingTrackDestinationLinks: View {
                             Text(" / ")
                         }
                         Button {
-                            onOpenDestination(.artist(artist.id))
+                            onOpenDestination(.artist(artist.id, nil))
                         } label: {
                             Text(artist.name)
                                 .contentShape(Rectangle())
@@ -50,7 +50,7 @@ struct NowPlayingTrackDestinationLinks: View {
                     Text(" — ")
                 }
                 Button {
-                    onOpenDestination(.album(track.album.id))
+                    onOpenDestination(.album(track.album.id, nil))
                 } label: {
                     Text(track.album.name)
                         .contentShape(Rectangle())

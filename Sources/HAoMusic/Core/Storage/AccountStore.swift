@@ -320,8 +320,8 @@ final class AccountStore: ObservableObject {
         let albums: [AlbumSummary]?
         let artists: [ArtistSummary]?
         if provider == .netease {
-            async let fetchedAlbums = try? MusicAPI.likedAlbums()
-            async let fetchedArtists = try? MusicAPI.likedArtists()
+            async let fetchedAlbums = try? MusicAPI.likedAlbumsAll()  // Pages past 500 (Phase 5, N10)
+            async let fetchedArtists = try? MusicAPI.likedArtistsAll()
             (albums, artists) = await (fetchedAlbums, fetchedArtists)
         } else {
             async let fetchedAlbums = try? PlatformMusicAPI.shared.collectionAlbums()

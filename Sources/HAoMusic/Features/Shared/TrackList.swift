@@ -230,7 +230,7 @@ struct TrackRow: View {
             if style == .full && !isCompact {
                 if track.album.id != 0, !track.album.name.isEmpty {
                     Button {
-                        openDestination(.album(track.album.id))
+                        openDestination(.album(track.album.id, nil))
                     } label: {
                         Text(track.album.name)
                             .font(Theme.Typography.caption)
@@ -328,7 +328,7 @@ struct TrackRow: View {
         #else
         if track.album.id != 0, !track.album.name.isEmpty {
             Button {
-                openDestination(.album(track.album.id))
+                openDestination(.album(track.album.id, nil))
             } label: {
                 artworkImage
             }
@@ -398,7 +398,7 @@ struct TrackRow: View {
                         Text(" / ")
                     }
                     Button {
-                        openDestination(.artist(artist.id))
+                        openDestination(.artist(artist.id, nil))
                     } label: {
                         Text(artist.name)
                     }
@@ -626,12 +626,12 @@ struct TrackRow: View {
         Divider()
         if track.album.id != 0 {
             Button("查看专辑") {
-                openDestination(.album(track.album.id))
+                openDestination(.album(track.album.id, nil))
             }
         }
         ForEach(track.artists.filter { $0.id != 0 && !$0.name.isEmpty }.prefix(3)) { artist in
             Button("查看歌手：\(artist.name)") {
-                openDestination(.artist(artist.id))
+                openDestination(.artist(artist.id, nil))
             }
         }
         Divider()
@@ -867,6 +867,9 @@ struct TrackListView: View {
     /// (merged search): the row's long-press menu offers them as
     /// "在{平台}播放". Empty everywhere else — no menu section appears.
     var versions: [Int: [AggregateHit<Track>]] = [:]
+    /// Trailing badge per track id (e.g. the platform a merged row came
+    /// from — Phase 5 aggregate pages). Empty everywhere else.
+    var rowTrailingText: [Int: String] = [:]
 
     // Playback state belongs to TrackRow; the list only starts playback.
     private let player = PlayerService.shared
@@ -900,6 +903,7 @@ struct TrackListView: View {
             index: style == .albumTrack ? (track.trackNo > 0 ? track.trackNo : index + 1) : index + 1,
             style: style,
             playability: playability(of: track),
+            trailingText: rowTrailingText[track.id],
             removableFromPlaylistID: removableFromPlaylistID,
             onRemoved: { onRemoved?(track) },
             onRecommendationReplaced: recommendationContext == nil || recommendationHandler == nil
