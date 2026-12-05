@@ -5,13 +5,14 @@ import Foundation
 /// merged list instead of five separate ones.
 ///
 /// Scope is deliberately songs-only. Artists / albums / playlists stay
-/// per-current-platform: their detail pages are platform-scoped
-/// (Destination.artist / .album / .playlist carries no provider), so
-/// merging those lanes would navigate to the wrong platform's detail
-/// page. Songs need no such navigation — a Track carries its own
-/// platform handles (platformSong / qqMid / kugouHash /
-/// qishuiTrackID / bodianMusicID) and the resolution chain plays it
-/// through its own platform regardless of the current one.
+/// per-current-platform in search: album and artist detail pages now
+/// carry their platform (Phase 4, N7), but the search lanes still
+/// show one platform's rows at a time, so merging those lanes is a
+/// Phase 6 aggregate-home question, not a search one. Songs need no
+/// such navigation — a Track carries its own platform handles
+/// (platformSong / qqMid / kugouHash / qishuiTrackID /
+/// bodianMusicID) and the resolution chain plays it through its own
+/// platform regardless of the current one.
 ///
 /// Merge is display-layer only: no platform's data is ever relabelled
 /// or mixed into another platform's track. Dedup is by normalized
@@ -19,10 +20,16 @@ import Foundation
 /// order wins (NetEase, QQ, Kugou, Qishui, Bodian).
 enum MergedSearch {
 
-    /// Provider priority for the merged list: NetEase and QQ first,
-    /// then Kugou, then Qishui / Bodian. This is the 0.1.x order
-    /// (NetEase + QQ first, deduped) extended to all five platforms.
-    static let providerPriority: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
+    /// Provider priority for the merged list: the listener's platform
+    /// order (Phase 4, N17 — Settings → 账号管理 → 排序), not a fixed
+    /// list. Default is NetEase and QQ first, then Kugou, then Qishui
+    /// / Bodian. Read from UserDefaults on every access so the order a
+    /// search uses is always the order the listener just set, even
+    /// from non-isolated callers (PlatformOrderStore writes through
+    /// synchronously, so this never disagrees with the settings UI).
+    static var providerPriority: [MusicProvider] {
+        PlatformOrderStore.orderedProviders()
+    }
 
     /// Dedup key for one track: normalized title + normalized artist
     /// names. Normalization is trim + lowercase + collapse whitespace,

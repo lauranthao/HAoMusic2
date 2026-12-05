@@ -24,6 +24,7 @@ extension PlayerService {
         guard !tracks.isEmpty else { return }
         if let context { recordRecent(context) }
         isFMMode = false
+        fmProvider = nil
         qishuiFeedState = nil
         fmUpcoming = []
         queue = tracks

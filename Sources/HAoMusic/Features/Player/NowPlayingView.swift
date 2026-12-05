@@ -225,6 +225,15 @@ struct NowPlayingView: View {
         .task(id: currentArtworkURL) {
             await loadArtwork()
         }
+        .task(id: player.currentTrack?.id) {
+            // Prefetch the other platforms' copies of the playing song
+            // so the 「播放平台」 menu is ready when opened. A
+            // prefetch skips on a metered connection; opening the menu
+            // always looks up (PlaybackPlatforms.prepare).
+            if let track = player.currentTrack {
+                PlaybackPlatforms.shared.prepare(for: track, prefetch: true)
+            }
+        }
         #endif
         #if os(iOS)
         .onAppear {
@@ -300,6 +309,11 @@ struct NowPlayingView: View {
     /// sheet — its EQ lives in Settings → 音效 — so this menu is iOS-only.
     private func soundEffectsMenu(diameter: CGFloat = 36) -> some View {
         Menu {
+            // Cross-platform versions of the playing song (Phase 4,
+            // N6): switch in place, or see that a platform has none.
+            if let track = player.currentTrack {
+                PlaybackPlatformMenuContent(track: track)
+            }
             Button {
                 showSoundEffects = true
             } label: {

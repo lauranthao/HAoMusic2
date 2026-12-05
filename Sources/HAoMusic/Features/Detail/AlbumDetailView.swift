@@ -10,6 +10,31 @@ private let detailCoverShelfHeight: CGFloat = 226
 
 struct AlbumDetailView: View {
     let albumID: Int
+    /// The platform this page shows (Phase 4, N7). Nil = the current
+    /// platform. Set when the page was switched to another platform
+    /// in place (its id is that platform's album id).
+    let pageProvider: MusicProvider? = nil
+
+    /// The platform whose data this page loads: the page provider
+    /// when set, the current account's platform otherwise.
+    private var effectiveProvider: MusicProvider {
+        pageProvider ?? MusicProviderContext.shared.current
+    }
+
+    /// Whether the 收藏 button is usable on this page: the current
+    /// account when this is a current-platform page, a saved account
+    /// of the page's platform when switched (the write uses that
+    /// platform's stored session — the cookie jar keeps every
+    /// platform's cookies, so a switched-platform write works when
+    /// the account is saved). Kugou has no album-subscribe endpoint,
+    /// so its star stays off.
+    private var canSaveOnPage: Bool {
+        guard effectiveProvider != .kugou else { return false }
+        if effectiveProvider == MusicProviderContext.shared.current {
+            return account.isLoggedIn
+        }
+        return MusicAccountManager.shared.accounts.contains { $0.provider == effectiveProvider }
+    }
 
     @State private var album: AlbumDetail?
     @State private var tracks: [Track] = []
@@ -25,6 +50,7 @@ struct AlbumDetailView: View {
 
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.replaceDestination) private var replaceDestination
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -52,6 +78,14 @@ struct AlbumDetailView: View {
         }
         .task(id: "\(albumID):\(downloads.network.connected)") {
             if downloads.network.connected || savedCollectionID == nil { await load() }
+        }
+        .task(id: album?.id ?? 0) {
+            // Platform matches are prepared 1 s after the page content
+            // lands (not on appear): a fast push/pop never fires a
+            // lookup, and the identity needs the loaded album.
+            guard album != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            preparePlatforms()
         }
         .toolbar {
             if errorMessage != nil, downloads.network.connected, album != nil || savedCollectionID != nil {
@@ -132,7 +166,7 @@ struct AlbumDetailView: View {
                             SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
                                                rowHeight: detailCoverShelfHeight) {
                                 ForEach(Array(otherAlbums.enumerated()), id: \.element.id) { index, item in
-                                    NavigationLink(value: Destination.album(item.id)) {
+                                    NavigationLink(value: Destination.album(item.id, pageProvider)) {
                                         CoverCardBody(
                                             coverURL: item.picUrl?.resizedImageURL(512),
                                             title: item.name,
@@ -160,6 +194,15 @@ struct AlbumDetailView: View {
         .detailArtworkBackground(album?.picUrl)
     }
 
+    /// Prepares the 「切换平台」 matches for this album, from the
+    /// loaded album + its artist + the track count. No-op until the
+    /// album has loaded (the identity needs its name and artist).
+    private func preparePlatforms() {
+        guard let album else { return }
+        let identity = SearchIdentity.album(named: album.name, artist: headerArtist?.name ?? "", trackCount: tracks.count)
+        PlatformPages.shared.prepare(kind: .album, id: albumID, provider: effectiveProvider, identity: identity, name: album.name)
+    }
+
     private func load() async {
         loadGeneration += 1
         let generation = loadGeneration
@@ -167,18 +210,18 @@ struct AlbumDetailView: View {
         errorMessage = nil
         defer { if generation == loadGeneration { isLoading = false } }
         do {
-            let response = try await MusicAPI.album(id: albumID)
+            let response = try await MusicAPI.album(provider: effectiveProvider, id: albumID)
             guard generation == loadGeneration, !Task.isCancelled else { return }
             album = response.album
             tracks = response.songs
             isLoading = false
-            if let dynamic = try? await MusicAPI.albumDynamic(id: albumID) {
+            if let dynamic = try? await MusicAPI.albumDynamic(provider: effectiveProvider, id: albumID) {
                 guard generation == loadGeneration, !Task.isCancelled else { return }
                 isSubscribed = dynamic.isSub ?? false
             }
             let headerArtist = Self.resolvedHeaderArtist(album: response.album, tracks: response.songs)
             if let artistID = headerArtist.flatMap({ $0.id }),
-               let albums = try? await MusicAPI.artistAlbums(id: artistID, limit: 12) {
+               let albums = try? await MusicAPI.artistAlbums(provider: effectiveProvider, id: artistID, limit: 12) {
                 guard generation == loadGeneration, !Task.isCancelled else { return }
                 otherAlbums = albums.hotAlbums.filter { $0.id != albumID }
             }
@@ -202,11 +245,11 @@ struct AlbumDetailView: View {
                 metadataText: album.publishTime > 0
                     ? "\(tracks.count) 首歌曲 · \(totalDuration) · \(Formatters.date(fromMS: album.publishTime))"
                     : "\(tracks.count) 首歌曲 · \(totalDuration)",
-                subtitleDestination: headerArtist.flatMap { $0.id }.map { Destination.artist($0) }
+                subtitleDestination: headerArtist.flatMap { $0.id }.map { Destination.artist($0, pageProvider) }
             ) {
                 PlaylistPrimaryActions(
                     isSaved: isSubscribed,
-                    canSave: account.isLoggedIn && !isLoading,
+                    canSave: canSaveOnPage && !isLoading,
                     canPlay: !displayedTracks.isEmpty,
                     isSaving: isSubscribing,
                     onToggleSaved: toggleSubscribe,
@@ -227,6 +270,9 @@ struct AlbumDetailView: View {
                         }
                         DownloadCollectionButton(tracks: tracks, owner: "album:\(albumID)",
                                                  name: album.name, menuPresentation: true)
+                        PlatformPageMenuContent(kind: .album, currentProvider: effectiveProvider) { page in
+                            replaceDestination(.album(page.id, page.provider))
+                        }
                     } label: {
                         PlaylistMoreLabel()
                     }
@@ -262,7 +308,7 @@ struct AlbumDetailView: View {
             eyebrow: album.subType?.isEmpty == false ? album.subType! : String(localized: "专辑"),
             title: album.name,
             artistName: headerArtist?.name,
-            artistDestination: headerArtist.flatMap { $0.id }.map { Destination.artist($0) },
+            artistDestination: headerArtist.flatMap { $0.id }.map { Destination.artist($0, pageProvider) },
             metadataText: album.publishTime > 0
                 ? "\(tracks.count) 首 · \(totalDuration) · \(Formatters.date(fromMS: album.publishTime))"
                 : "\(tracks.count) 首 · \(totalDuration)",
@@ -281,7 +327,7 @@ struct AlbumDetailView: View {
 
                 DownloadCollectionButton(tracks: tracks, owner: "album:\(albumID)", name: album.name)
 
-                if account.isLoggedIn {
+                if canSaveOnPage {
                     DetailSecondaryButton(
                         title: isSubscribed ? String(localized: "已收藏") : String(localized: "收藏"),
                         systemImage: isSubscribed ? "checkmark" : "plus"
@@ -313,7 +359,7 @@ struct AlbumDetailView: View {
         var text = album.name
         if let artist = headerArtist?.name { text += " · \(artist)" }
         text += " · \(tracks.count) 首歌曲"
-        if account.provider == .netease, albumID > 0,
+        if effectiveProvider == .netease, albumID > 0,
            let url = Upstream.webURL("/#/album?id=\(albumID)") {
             text += "\n\(url.absoluteString)"
         }
@@ -390,12 +436,16 @@ struct AlbumDetailView: View {
         Task {
             defer { isSubscribing = false }
             do {
-                try await MusicAPI.subscribeAlbum(id: albumID, subscribe: !isSubscribed)
+                try await MusicAPI.subscribeAlbum(provider: effectiveProvider, id: albumID, subscribe: !isSubscribed)
                 isSubscribed.toggle()
                 // The 我的 page reads the collected albums from the account:
                 // refresh them now so the shelf shows this album without
-                // opening 收藏 first.
-                await account.refreshSublists()
+                // opening 收藏 first. Only when this page IS the current
+                // account's page — a switched page's collection belongs
+                // to another platform's account, not this one.
+                if effectiveProvider == MusicProviderContext.shared.current {
+                    await account.refreshSublists()
+                }
                 ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)

@@ -103,6 +103,16 @@ final class AggregateSearchEngine<Item: Identifiable> where Item.ID == Int {
         let identity: SearchIdentity?
     }
 
+    /// One fan-out event: a platform's page (or its failure), or the
+    /// grace timer firing. Lives at class level, not inside run():
+    /// run() is a generic function (the class is generic over Item)
+    /// and Swift forbids nested type declarations in generic
+    /// functions (HAoMusic2 primary #6, 2026-12-05).
+    enum Event {
+        case result(MusicProvider, Result<(items: [Item], total: Int?), Error>)
+        case graceElapsed
+    }
+
     /// Called on every snapshot (first flush, then each arrival). Fires
     /// only after the first flush, so a retry keeps the old results on
     /// screen until the new ones land instead of flashing empty.
@@ -151,11 +161,6 @@ final class AggregateSearchEngine<Item: Identifiable> where Item.ID == Int {
     func run() async throws -> [Group] {
         guard !providers.isEmpty else { return [] }
         inflight = Set(providers)
-
-        enum Event {
-            case result(MusicProvider, Result<(items: [Item], total: Int?), Error>)
-            case graceElapsed
-        }
 
         await withTaskGroup(of: Event?.self) { group in
             for provider in providers {

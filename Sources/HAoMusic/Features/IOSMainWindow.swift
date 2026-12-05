@@ -130,6 +130,7 @@ public struct IOSMainWindow: View {
             .environment(\.openLogin, { showLogin = true })
             .environment(\.presentSettingsSheet, { showSettings = true })
             .environment(\.openDestination, openDestination)
+            .environment(\.replaceDestination, replaceDestination)
             .modifier(PlaybackLifecycle())
             .modifier(ScreenAwake(enabled: settings.keepNowPlayingAwake && player.showNowPlaying))
             .task {
@@ -220,6 +221,7 @@ public struct IOSMainWindow: View {
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .environment(\.openLogin, { showLogin = true })
                 .environment(\.openDestination, openDestination)
+                .environment(\.replaceDestination, replaceDestination)
             }
             .sheet(isPresented: $showLogin) {
                 AccountLoginSheet(provider: account.provider)
@@ -632,6 +634,32 @@ public struct IOSMainWindow: View {
         let path = binding(for: selectedTab)
         var destinations = path.wrappedValue
         destinations.appendIfNotCurrent(destination)
+        path.wrappedValue = destinations
+    }
+
+    /// Platform switching (Phase 4, N7): swaps the top destination
+    /// for the same page on another platform, without adding a
+    /// history entry. Back returns to where the listener came from,
+    /// not to the same page on the old platform. Appends when the
+    /// stack is empty.
+    private func replaceDestination(_ destination: Destination) {
+        player.showNowPlaying = false
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            if iPadPath.isEmpty {
+                iPadPath.append(destination)
+            } else {
+                iPadPath[iPadPath.count - 1] = destination
+            }
+            return
+        }
+
+        let path = binding(for: selectedTab)
+        var destinations = path.wrappedValue
+        if destinations.isEmpty {
+            destinations.append(destination)
+        } else {
+            destinations[destinations.count - 1] = destination
+        }
         path.wrappedValue = destinations
     }
 

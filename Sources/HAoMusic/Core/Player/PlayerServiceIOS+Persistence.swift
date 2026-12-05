@@ -163,6 +163,7 @@ extension PlayerService {
         recentContexts = []; source = .none; fmUpcoming = []
         progress = 0; duration = 0
         isPlaying = false; isBuffering = false; isFMMode = false
+        fmProvider = nil
         showNowPlaying = false
         lyrics = nil
         // The old account's quality badge must not survive the switch:

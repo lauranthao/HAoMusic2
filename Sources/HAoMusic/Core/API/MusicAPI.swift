@@ -1267,8 +1267,15 @@ enum MusicAPI {
     // MARK: - Albums
 
     static func album(id: Int) async throws -> AlbumDetailResponse {
-        if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.album(id: id) }
-        try MusicProviderContext.shared.requireNetease()
+        try await album(provider: MusicProviderContext.shared.current, id: id)
+    }
+
+    /// One platform's album directly (Phase 4 page switching): public
+    /// reads work without that platform's session active, so the
+    /// NetEase branch calls eapi directly instead of requireNetease —
+    /// a NetEase page opened from QQ still loads its public data.
+    static func album(provider: MusicProvider, id: Int) async throws -> AlbumDetailResponse {
+        if provider != .netease { return try await PlatformMusicAPI.shared.album(provider: provider, id: id) }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         return try await eapi(AlbumDetailResponse.self, "/v1/album/\(id)")
     }
@@ -1292,22 +1299,40 @@ enum MusicAPI {
     }
 
     static func albumDynamic(id: Int) async throws -> AlbumDynamicResponse {
-        if MusicProviderContext.shared.current == .qq {
+        try await albumDynamic(provider: MusicProviderContext.shared.current, id: id)
+    }
+
+    /// One platform's album subscription state directly (Phase 4 page
+    /// switching). Qishui/Kugou have no dynamic endpoint: the star
+    /// state stays false there (the toggle still works — it calls
+    /// the platform's collection API).
+    static func albumDynamic(provider: MusicProvider, id: Int) async throws -> AlbumDynamicResponse {
+        if provider == .qq {
             return .init(isSub: try await PlatformMusicAPI.shared.qqAlbumSubscribed(id: id), subCount: nil)
         }
-        if MusicProviderContext.shared.current == .bodian {
+        if provider == .bodian {
             return .init(isSub: try await PlatformMusicAPI.shared.bodianAlbumCollected(id: id), subCount: nil)
         }
-        try MusicProviderContext.shared.requireNetease()
+        guard provider == .netease else { throw MusicProviderError.unsupported }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         return try await eapi(AlbumDynamicResponse.self, "/album/detail/dynamic", ["id": id])
     }
 
     static func subscribeAlbum(id: Int, subscribe: Bool) async throws {
-        if MusicProviderContext.shared.current == .qq { try await PlatformMusicAPI.shared.subscribeQQAlbum(id: id, subscribe: subscribe); return }
-        if MusicProviderContext.shared.current == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.album, id: id, saved: subscribe); return }
-        if MusicProviderContext.shared.current == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.album, id: id, saved: subscribe); return }
-        try MusicProviderContext.shared.requireNetease()
+        try await subscribeAlbum(provider: MusicProviderContext.shared.current, id: id, subscribe: subscribe)
+    }
+
+    /// Subscribes/unsubscribes an album on one platform directly
+    /// (Phase 4 page switching). A write needs that platform's
+    /// session: without it the call fails honestly (login error),
+    /// and the detail page toasts it. Kugou has no album-subscribe
+    /// endpoint, so it reports unsupported (the previous no-arg path
+    /// threw the same error there via requireNetease).
+    static func subscribeAlbum(provider: MusicProvider, id: Int, subscribe: Bool) async throws {
+        if provider == .qq { try await PlatformMusicAPI.shared.subscribeQQAlbum(id: id, subscribe: subscribe); return }
+        if provider == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.album, id: id, saved: subscribe); return }
+        if provider == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.album, id: id, saved: subscribe); return }
+        guard provider == .netease else { throw MusicProviderError.unsupported }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         _ = try await eapi(CodeOnly.self, "/album/\(subscribe ? "sub" : "unsub")", ["id": id])
     }
@@ -1320,8 +1345,13 @@ enum MusicAPI {
     }
 
     static func artist(id: Int) async throws -> ArtistResponse {
-        if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.artist(id: id) }
-        try MusicProviderContext.shared.requireNetease()
+        try await artist(provider: MusicProviderContext.shared.current, id: id)
+    }
+
+    /// One platform's artist directly (Phase 4 page switching).
+    /// Same public-read rule as album(provider:id:).
+    static func artist(provider: MusicProvider, id: Int) async throws -> ArtistResponse {
+        if provider != .netease { return try await PlatformMusicAPI.shared.artist(provider: provider, id: id) }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         return try await eapi(ArtistResponse.self, "/v1/artist/\(id)")
     }
@@ -1332,19 +1362,30 @@ enum MusicAPI {
     }
 
     static func artistAlbums(id: Int, limit: Int = 100, offset: Int = 0) async throws -> ArtistAlbumsResponse {
-        if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.artistAlbums(id: id, limit: limit, offset: offset) }
-        try MusicProviderContext.shared.requireNetease()
+        try await artistAlbums(provider: MusicProviderContext.shared.current, id: id, limit: limit, offset: offset)
+    }
+
+    /// One platform's artist albums directly (Phase 4 page switching).
+    /// Same public-read rule as album(provider:id:).
+    static func artistAlbums(provider: MusicProvider, id: Int, limit: Int = 100, offset: Int = 0) async throws -> ArtistAlbumsResponse {
+        if provider != .netease { return try await PlatformMusicAPI.shared.artistAlbums(provider: provider, id: id, limit: limit, offset: offset) }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         return try await eapi(ArtistAlbumsResponse.self, "/artist/albums/\(id)",
                        ["limit": limit, "offset": offset, "total": true])
     }
 
     static func subscribeArtist(id: Int, subscribe: Bool) async throws {
-        if MusicProviderContext.shared.current == .qq { try await PlatformMusicAPI.shared.followQQArtist(id: id, follow: subscribe); return }
-        if MusicProviderContext.shared.current == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.artist, id: id, saved: subscribe); return }
-        if MusicProviderContext.shared.current == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.artist, id: id, saved: subscribe); return }
-        if MusicProviderContext.shared.current == .kugou { try await PlatformMusicAPI.shared.followKugouArtist(id: id, follow: subscribe); return }
-        try MusicProviderContext.shared.requireNetease()
+        try await subscribeArtist(provider: MusicProviderContext.shared.current, id: id, subscribe: subscribe)
+    }
+
+    /// Follows/unfollows an artist on one platform directly (Phase 4
+    /// page switching). Same session rule as subscribeAlbum(provider:):
+    /// a write without that platform's session fails honestly.
+    static func subscribeArtist(provider: MusicProvider, id: Int, subscribe: Bool) async throws {
+        if provider == .qq { try await PlatformMusicAPI.shared.followQQArtist(id: id, follow: subscribe); return }
+        if provider == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.artist, id: id, saved: subscribe); return }
+        if provider == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.artist, id: id, saved: subscribe); return }
+        if provider == .kugou { try await PlatformMusicAPI.shared.followKugouArtist(id: id, follow: subscribe); return }
         guard client.isLoggedIn else { throw MusicAPIError.needLogin }
         guard id > 0 else { throw MusicAPIError.business(code: -1, message: String(localized: "歌手信息无效，请重新打开页面")) }
         // Through the web API: through the eapi, following is refused with
@@ -1376,8 +1417,14 @@ enum MusicAPI {
     }
 
     static func similarArtists(id: Int) async throws -> [ArtistSummary] {
-        if MusicProviderContext.shared.current == .qq { return try await PlatformMusicAPI.shared.qqSimilarArtists(id: id) }
-        try MusicProviderContext.shared.requireNetease()
+        try await similarArtists(provider: MusicProviderContext.shared.current, id: id)
+    }
+
+    /// Similar artists on one platform directly (Phase 4 page
+    /// switching). Same public-read rule as album(provider:id:).
+    static func similarArtists(provider: MusicProvider, id: Int) async throws -> [ArtistSummary] {
+        if provider == .qq { return try await PlatformMusicAPI.shared.qqSimilarArtists(id: id) }
+        guard provider == .netease else { throw MusicProviderError.unsupported }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         return try await eapi(SimiArtistResponse.self, "/discovery/simiArtist", ["artistid": id]).artists
     }

@@ -1285,7 +1285,7 @@ struct SearchView: View {
     private func artistCard(_ artist: ArtistSummary) -> some View {
         // Value-based link on the shared route: pushed pages get
         // the back row and navigation-path lifecycle handling.
-        let link = NavigationLink(value: Destination.artist(artist.id)) {
+        let link = NavigationLink(value: Destination.artist(artist.id, nil)) {
             VStack(spacing: 10) {
                 CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
                     .frame(width: 128, height: 128)
@@ -1323,7 +1323,7 @@ struct SearchView: View {
     /// long-press offers the same album on the other platforms.
     @ViewBuilder
     private func albumCard(_ album: AlbumSummary) -> some View {
-        let link = NavigationLink(value: Destination.album(album.id)) {
+        let link = NavigationLink(value: Destination.album(album.id, nil)) {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(384),
                 title: album.name,

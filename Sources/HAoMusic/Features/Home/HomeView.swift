@@ -473,7 +473,7 @@ struct HomeView: View {
     }
 
     private func albumCard(_ album: AlbumSummary, size: CGFloat) -> some View {
-        NavigationLink(value: Destination.album(album.id)) {
+        NavigationLink(value: Destination.album(album.id, nil)) {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(384),
                 title: album.name,

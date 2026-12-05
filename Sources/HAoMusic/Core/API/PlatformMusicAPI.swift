@@ -494,6 +494,16 @@ final class PlatformMusicAPI {
     }
 
     func recommendations(fm: Bool = false) async throws -> [Track] {
+        try await recommendations(provider: provider, fm: fm)
+    }
+
+    /// One platform's recommendations directly, regardless of the
+    /// current platform: FM roaming (Phase 4) fetches another
+    /// platform's FM without switching the account. The `provider`
+    /// parameter shadows the current-platform computed property
+    /// below, so the body reads it, not the context — the same
+    /// pattern as search(provider:).
+    func recommendations(provider: MusicProvider, fm: Bool = false) async throws -> [Track] {
         guard provider.supports(fm ? .personalFM : .recommendedSongs) else { throw MusicProviderError.unsupported }
         // Qishui has no recommendations endpoint; its feed runs through
         // QishuiMusicAPI.feedPage via PlayerService.playQishuiScene.
@@ -558,8 +568,15 @@ final class PlatformMusicAPI {
     }
 
     func personalFM() async throws -> [Track] {
+        try await personalFM(provider: provider)
+    }
+
+    /// One platform's personal FM directly, regardless of the current
+    /// platform (Phase 4 FM roaming). Same shadowing pattern as
+    /// search(provider:).
+    func personalFM(provider: MusicProvider) async throws -> [Track] {
         if provider == .netease { return try await MusicAPI.personalFM() }
-        return try await recommendations(fm: true)
+        return try await recommendations(provider: provider, fm: true)
     }
 
     func newSongs() async throws -> [Track] {
@@ -1120,6 +1137,15 @@ extension PlatformMusicAPI {
     // MARK: - 歌手 / 专辑详情（Detail）
 
     func artist(id: Int) async throws -> MusicAPI.ArtistResponse {
+        try await artist(provider: provider, id: id)
+    }
+
+    /// One platform's artist directly, regardless of the current
+    /// platform (Phase 4 page switching). The `provider` parameter
+    /// shadows the current-platform computed property below, so the
+    /// body reads it, not the context — the same pattern as
+    /// search(provider:).
+    func artist(provider: MusicProvider, id: Int) async throws -> MusicAPI.ArtistResponse {
         guard provider.supports(.artistDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard var item = catalog.artists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -1188,6 +1214,12 @@ extension PlatformMusicAPI {
     }
 
     func artistAlbums(id: Int, limit: Int, offset: Int) async throws -> MusicAPI.ArtistAlbumsResponse {
+        try await artistAlbums(provider: provider, id: id, limit: limit, offset: offset)
+    }
+
+    /// One platform's artist albums directly (Phase 4 page switching).
+    /// Same shadowing pattern as search(provider:).
+    func artistAlbums(provider: MusicProvider, id: Int, limit: Int, offset: Int) async throws -> MusicAPI.ArtistAlbumsResponse {
         guard provider.supports(.artistAlbums) else { throw MusicProviderError.unsupported }
         guard let artist = catalog.artists[id], source(artist.source) == provider else { throw MusicProviderError.missingTrack }
         let ticket = MusicProviderContext.shared.ticket
@@ -1226,6 +1258,13 @@ extension PlatformMusicAPI {
 
     /// Album contents are scoped to the service album ID, never its title alone.
     func album(id: Int) async throws -> AlbumDetailResponse {
+        try await album(provider: provider, id: id)
+    }
+
+    /// One platform's album directly, regardless of the current
+    /// platform (Phase 4 page switching). Same shadowing pattern as
+    /// search(provider:).
+    func album(provider: MusicProvider, id: Int) async throws -> AlbumDetailResponse {
         guard provider.supports(.albumDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard let item = catalog.albums[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }

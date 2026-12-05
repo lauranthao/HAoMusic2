@@ -12,11 +12,15 @@ final class MusicAccountsPresentation: ObservableObject {
     @Published var addingProvider: MusicProvider?
     @Published var errorMessage: String?
     @Published var pendingRemoval: MusicAccount?
+    @Published var showingPlatformOrder = false
 }
 
 struct MusicAccountsSection: View {
     @ObservedObject private var manager = MusicAccountManager.shared
     @ObservedObject var presentation: MusicAccountsPresentation
+    /// The listener's platform order (Phase 4, N17): the card row
+    /// follows it, so reordering in 排序与优选 moves the cards.
+    @ObservedObject private var orderStore = PlatformOrderStore.shared
 
     /// iPhone page inset (Theme.Spacing.section = 20) on
     /// iOS, Theme.Layout.contentInset (24) on macOS.
@@ -40,14 +44,31 @@ struct MusicAccountsSection: View {
         Section("账号管理") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: Theme.Spacing.control) {
-                    ForEach(manager.accounts) { item in accountCard(item) }
-                    ForEach(guestProviders) { provider in guestCard(provider) }
+                    // One pass in platform order: each provider's saved
+                    // account card(s), then its guest card when it has
+                    // one — so the row itself follows the order, not
+                    // "saved first, guests last".
+                    ForEach(orderStore.order, id: \.self) { provider in
+                        ForEach(manager.accounts.filter { $0.provider == provider }) { item in
+                            accountCard(item)
+                        }
+                        if guestProviders.contains(provider) {
+                            guestCard(provider)
+                        }
+                    }
                 }
                 .padding(.horizontal, pageInset)
                 .padding(.vertical, Theme.Spacing.control)
             }
             .listRowInsets(EdgeInsets())
             .accessibilityIdentifier("musicAccountCards")
+            .disabled(manager.isSwitching)
+            Button {
+                presentation.showingPlatformOrder = true
+            } label: {
+                actionLabel("排序与优选", systemImage: "arrow.up.arrow.down")
+            }
+            .modifier(AccountActionStyle())
             .disabled(manager.isSwitching)
             Menu {
                 // Only platforms with a login flow can add an account.
@@ -152,7 +173,7 @@ struct MusicAccountsSection: View {
     /// Platforms without a saved account, plus the one currently browsed signed out.
     private var guestProviders: [MusicProvider] {
         let saved = Set(manager.accounts.map(\.provider))
-        return MusicProvider.allCases.filter { !saved.contains($0) || manager.isBrowsingAsGuest($0) }
+        return orderStore.order.filter { !saved.contains($0) || manager.isBrowsingAsGuest($0) }
     }
 
     /// A blank card for a platform with no account: tapping browses it as a guest,
@@ -321,6 +342,9 @@ struct MusicAccountsPresenter: ViewModifier {
         content
             .sheet(item: $presentation.addingProvider) { provider in
                 AccountLoginSheet(provider: provider, addsAccount: true)
+            }
+            .sheet(isPresented: $presentation.showingPlatformOrder) {
+                PlatformOrderSheet()
             }
             .alert("账号操作失败", isPresented: Binding(get: { presentation.errorMessage != nil }, set: { if !$0 { presentation.errorMessage = nil } })) {
                 Button("好", role: .cancel) { presentation.errorMessage = nil }

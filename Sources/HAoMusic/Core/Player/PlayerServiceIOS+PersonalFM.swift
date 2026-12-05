@@ -18,6 +18,7 @@ extension PlayerService {
 
     func startFM() {
         guard !isFMMode || !isPlaying else { return }
+        fmProvider = nil
         if MusicProviderContext.shared.current == .qq { PlatformMusicAPI.shared.resetQQFM() }
         qishuiFeedState = nil
         fmUpcoming = []
@@ -57,6 +58,9 @@ extension PlayerService {
                 try MusicProviderContext.shared.check(ticket)
                 self.play(tracks: tracks, source: .none)
                 self.qishuiFeedState = page.state
+                // A Qishui scene is a Qishui FM session: the FM page's
+                // provider badge must say so (Phase 4 roaming display).
+                self.fmProvider = .qishui
                 self.isFMMode = true
             } catch is CancellationError {
                 return
@@ -183,8 +187,12 @@ extension PlayerService {
     /// KuGou 私人 FM, Bodian 推荐. Qishui scenes run through the feed
     /// state in fmAdvance instead of this helper.
     func fetchFMTracks() async throws -> [Track] {
-        if MusicProviderContext.shared.current == .netease { return try await MusicAPI.personalFM() }
-        return try await PlatformMusicAPI.shared.personalFM()
+        // FM roaming (Phase 4): the session's platform, not the
+        // account's. Nil = the current platform (the pre-roaming
+        // behaviour, unchanged).
+        let provider = fmProvider ?? MusicProviderContext.shared.current
+        if provider == .netease { return try await MusicAPI.personalFM() }
+        return try await PlatformMusicAPI.shared.personalFM(provider: provider)
     }
 }
 #endif

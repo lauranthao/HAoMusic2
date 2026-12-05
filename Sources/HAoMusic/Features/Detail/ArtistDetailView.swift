@@ -10,6 +10,29 @@ private let detailCoverShelfHeight: CGFloat = 226
 
 struct ArtistDetailView: View {
     let artistID: Int
+    /// The platform this page shows (Phase 4, N7). Nil = the current
+    /// platform. Set when the page was switched to another platform
+    /// in place (its id is that platform's artist id).
+    let pageProvider: MusicProvider? = nil
+
+    /// The platform whose data this page loads: the page provider
+    /// when set, the current account's platform otherwise.
+    private var effectiveProvider: MusicProvider {
+        pageProvider ?? MusicProviderContext.shared.current
+    }
+
+    /// Whether the 关注 button is usable on this page: the current
+    /// account when this is a current-platform page, a saved account
+    /// of the page's platform when switched (the write uses that
+    /// platform's stored session — the cookie jar keeps every
+    /// platform's cookies, so a switched-platform write works when
+    /// the account is saved).
+    private var canSaveOnPage: Bool {
+        if effectiveProvider == MusicProviderContext.shared.current {
+            return account.isLoggedIn
+        }
+        return MusicAccountManager.shared.accounts.contains { $0.provider == effectiveProvider }
+    }
 
     @State private var artist: ArtistSummary?
     @State private var hotSongs: [Track] = []
@@ -24,6 +47,7 @@ struct ArtistDetailView: View {
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.replaceDestination) private var replaceDestination
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -140,36 +164,55 @@ struct ArtistDetailView: View {
         .task(id: artistID) {
             await load()
         }
+        .task(id: artist?.id ?? 0) {
+            // Platform matches are prepared 1 s after the page content
+            // lands (not on appear): a fast push/pop never fires a
+            // lookup, and the identity needs the loaded artist.
+            guard artist != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            preparePlatforms()
+        }
         .detailArtworkBackground(artist?.picUrl)
+    }
+
+    /// Prepares the 「切换平台」 matches for this artist, from the
+    /// loaded artist summary. No-op until the artist has loaded.
+    private func preparePlatforms() {
+        guard let artist else { return }
+        PlatformPages.shared.prepare(kind: .artist, id: artistID, provider: effectiveProvider,
+                                     identity: SearchIdentity.artist(artist), name: artist.name)
     }
 
     private func load() async {
         isLoading = true
         errorMessage = nil
         do {
-            let response = try await MusicAPI.artist(id: artistID)
+            let response = try await MusicAPI.artist(provider: effectiveProvider, id: artistID)
             artist = response.artist
             hotSongs = response.hotSongs
-            isFollowed = response.artist.followed || account.likedArtists.contains { $0.id == artistID }
+            isFollowed = response.artist.followed
+            if effectiveProvider == MusicProviderContext.shared.current {
+                isFollowed = isFollowed || account.likedArtists.contains { $0.id == artistID }
+            }
             isLoading = false
 
-            if account.provider == .qq, account.isLoggedIn {
+            if effectiveProvider == .qq, canSaveOnPage {
                 if let followed = try? await PlatformMusicAPI.shared.qqArtistFollowed(id: artistID) {
                     isFollowed = followed
                 }
-            } else if account.isLoggedIn {
+            } else if effectiveProvider == MusicProviderContext.shared.current, account.isLoggedIn {
                 await account.refreshSublists()
                 isFollowed = account.likedArtists.contains {
                     $0.id == artistID || (account.provider == .kugou && $0.name == response.artist.name)
                 } || response.artist.followed
             }
 
-            if let result = try? await MusicAPI.artistAlbums(id: artistID, limit: 60) {
+            if let result = try? await MusicAPI.artistAlbums(provider: effectiveProvider, id: artistID, limit: 60) {
                 albums = result.hotAlbums.filter { $0.size > 1 }
                 epsAndSingles = result.hotAlbums.filter { $0.size <= 1 }
             }
-            if account.isLoggedIn && account.provider.supports(.similarArtists) {
-                similar = (try? await MusicAPI.similarArtists(id: artistID)) ?? []
+            if canSaveOnPage && effectiveProvider.supports(.similarArtists) {
+                similar = (try? await MusicAPI.similarArtists(provider: effectiveProvider, id: artistID)) ?? []
             } else { similar = [] }
         } catch {
             isLoading = false
@@ -194,7 +237,7 @@ struct ArtistDetailView: View {
         ) {
             PlaylistPrimaryActions(
                 isSaved: isFollowed,
-                canSave: account.isLoggedIn && !isLoading,
+                canSave: canSaveOnPage && !isLoading,
                 canPlay: !hotSongs.isEmpty,
                 isSaving: isUpdatingFollow,
                 onToggleSaved: toggleFollow,
@@ -205,14 +248,17 @@ struct ArtistDetailView: View {
                 onShuffle: { playShuffled() },
                 canShuffle: !hotSongs.isEmpty,
                 shareText: artistShareText,
-                showsSaveButton: account.isLoggedIn,
+                showsSaveButton: canSaveOnPage,
                 saveAccessibilityLabel: isFollowed ? String(localized: "取消关注歌手") : String(localized: "关注歌手")
             ) {
                 Menu {
                     DownloadCollectionButton(tracks: hotSongs, owner: "artist:\(artistID)",
                                              name: "\(artist.name) · 热门单曲", menuPresentation: true)
-                    if account.authenticatedAccountID != nil, artistID > 0 {
+                    if effectiveProvider == .netease, account.authenticatedAccountID != nil, artistID > 0 {
                         MusicBlacklistButton(target: .artist(artistID), title: "减少推荐")
+                    }
+                    PlatformPageMenuContent(kind: .artist, currentProvider: effectiveProvider) { page in
+                        replaceDestination(.artist(page.id, page.provider))
                     }
                 } label: {
                     PlaylistMoreLabel()
@@ -245,7 +291,7 @@ struct ArtistDetailView: View {
                     playShuffled()
                 }
 
-                if account.isLoggedIn {
+                if canSaveOnPage {
                     DetailSecondaryButton(
                         title: isFollowed ? String(localized: "已关注") : String(localized: "关注"),
                         systemImage: isFollowed ? "checkmark" : "plus"
@@ -279,7 +325,7 @@ struct ArtistDetailView: View {
         if artist.musicSize > 0 { parts.append("\(artist.musicSize) 首歌曲") }
         if artist.albumSize > 0 { parts.append("\(artist.albumSize) 张专辑") }
         if !parts.isEmpty { text += " · " + parts.joined(separator: " · ") }
-        if account.provider == .netease, artistID > 0,
+        if effectiveProvider == .netease, artistID > 0,
            let url = Upstream.webURL("/#/artist?id=\(artistID)") {
             text += "\n\(url.absoluteString)"
         }
@@ -288,7 +334,11 @@ struct ArtistDetailView: View {
 
     @ViewBuilder
     private var blacklistMenu: some View {
-        if account.authenticatedAccountID != nil, artistID > 0 {
+        // The blacklist is NetEase-only (MusicAPI.addToMusicBlacklist
+        // posts to the NetEase client): a foreign platform's artist id
+        // would pollute it with a meaningless id, so the button only
+        // appears on NetEase pages.
+        if effectiveProvider == .netease, account.authenticatedAccountID != nil, artistID > 0 {
             Menu {
                 MusicBlacklistButton(target: .artist(artistID), title: "减少推荐")
             } label: {
@@ -303,7 +353,7 @@ struct ArtistDetailView: View {
     }
 
     private func albumCard(_ album: AlbumSummary) -> some View {
-        NavigationLink(value: Destination.album(album.id)) {
+        NavigationLink(value: Destination.album(album.id, pageProvider)) {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(512),
                 title: album.name,
@@ -316,17 +366,21 @@ struct ArtistDetailView: View {
     }
 
     private func toggleFollow() {
-        guard !isUpdatingFollow, account.isLoggedIn else { return }
+        guard !isUpdatingFollow, canSaveOnPage else { return }
         isUpdatingFollow = true
         Task {
             defer { isUpdatingFollow = false }
             do {
-                try await MusicAPI.subscribeArtist(id: artistID, subscribe: !isFollowed)
+                try await MusicAPI.subscribeArtist(provider: effectiveProvider, id: artistID, subscribe: !isFollowed)
                 isFollowed.toggle()
                 // The 我的 page reads the followed artists from the account:
                 // refresh them now so the shelf shows this artist without
-                // opening 收藏 first.
-                await account.refreshSublists()
+                // opening 收藏 first. Only when this page IS the current
+                // account's page — a switched page's follow belongs to
+                // another platform's account, not this one.
+                if effectiveProvider == MusicProviderContext.shared.current {
+                    await account.refreshSublists()
+                }
                 ToastCenter.shared.show(isFollowed ? String(localized: "已关注歌手") : String(localized: "已取消关注"))
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
@@ -399,7 +453,7 @@ struct ArtistSectionView: View {
                             }
                         } else {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
-                                NavigationLink(value: Destination.album(album.id)) {
+                                NavigationLink(value: Destination.album(album.id, pageProvider)) {
                                     CoverCardBody(
                                         coverURL: album.picUrl?.resizedImageURL(512),
                                         title: album.name,
@@ -493,7 +547,7 @@ private struct SimilarArtistCell: View {
     let artist: ArtistSummary
 
     var body: some View {
-        NavigationLink(value: Destination.artist(artist.id)) {
+        NavigationLink(value: Destination.artist(artist.id, pageProvider)) {
             VStack(spacing: 10) {
                 RetryableArtworkImage(url: artist.picUrl?.resizedImageURL(384))
                     .frame(width: 128, height: 128)

@@ -93,6 +93,13 @@ struct FMView: View {
                                 .font(Theme.Typography.secondary)
                                 .lineLimit(1)
                         }
+                        if player.isFMMode {
+                            // Whose FM is playing, tappable to roam
+                            // (Phase 4): the listener always knows the
+                            // FM is not necessarily the current
+                            // platform's.
+                            fmProviderPicker
+                        }
                     }
                     .frame(maxWidth: 420)
 
@@ -111,6 +118,7 @@ struct FMView: View {
                                 .shadow(color: Theme.Shadow.elevated.color, radius: Theme.Shadow.elevated.radius, x: Theme.Shadow.elevated.x, y: Theme.Shadow.elevated.y)
                         }
                         .buttonStyle(.pressable)
+                        fmProviderPicker
                     }
                 }
 
@@ -130,6 +138,45 @@ struct FMView: View {
             SkeletonView(cornerRadius: Theme.Radius.badge)
                 .frame(width: 120, height: 14)
         }
+    }
+
+    /// The FM platform picker (Phase 4 roaming): every provider with
+    /// a personal-FM feed, in the listener's order. Picking one roams
+    /// FM there without switching the account. In FM mode the label
+    /// names the session's platform — the listener always knows whose
+    /// FM is playing — and the active platform is left out (picking
+    /// it would only restart the same session).
+    private var fmProviderPicker: some View {
+        Menu {
+            ForEach(fmProviders, id: \.self) { provider in
+                Button(provider.name) {
+                    player.startFM(provider: provider)
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.tight) {
+                Text(fmProviderLabel)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .font(Theme.Typography.secondary)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var fmProviders: [MusicProvider] {
+        let active = player.fmProvider ?? MusicProviderContext.shared.current
+        return PlatformOrderStore.orderedProviders()
+            .filter { $0.supports(.personalFM) }
+            .filter { !player.isFMMode || $0 != active }
+    }
+
+    private var fmProviderLabel: String {
+        if player.isFMMode {
+            let active = player.fmProvider ?? MusicProviderContext.shared.current
+            return "\(active.shortName)私人漫游"
+        }
+        return String(localized: "换个平台漫游")
     }
 
     private var controls: some View {

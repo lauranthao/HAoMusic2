@@ -192,6 +192,13 @@ final class PlayerService: ObservableObject {
     /// The Qishui scene feed being walked by FM; nil when FM is NetEase
     /// 私人漫游 or not running. Cleared by any explicit play() / startFM().
     var qishuiFeedState: QishuiFeedState?
+    /// The platform the current FM session draws from (Phase 4 FM
+    /// roaming). Nil = the current account's platform. Published so
+    /// the FM page's provider badge updates with it. Set by
+    /// startFM(provider:); cleared by any explicit play() or an
+    /// account change, so FM never silently keeps roaming on a
+    /// platform the listener has left.
+    @Published var fmProvider: MusicProvider?
     /// Where playback was most recently started from, newest first —
     /// surfaced as "Recently Played" in the Dock menu.
     @Published var recentContexts: [PlayContext] = []
@@ -253,6 +260,17 @@ final class PlayerService: ObservableObject {
     /// consumes this once; a new `startPlaying` voids it.
     var pendingSeekPosition: TimeInterval?
     var consecutiveFailures = 0
+    /// Stall watchdog (Phase 4 — the Phase 0 QQ gap: an installed item
+    /// buffering forever had no switch trigger). The time observer
+    /// feeds it the position every 0.2 s; when the position has not
+    /// advanced for 10 s while a track is playing with an item
+    /// installed, it fires openAnotherSource once for that track.
+    /// Resolving (no item yet) has its own 12 s outcome timeout, and
+    /// a paused or scrubbing track is not a stall.
+    var stallLastPosition: TimeInterval = 0
+    var stallSince: ContinuousClock.Instant?
+    var stallTrackID: Int?
+    var stallFallbackTrackID: Int?
     static let resolveLog = Logger(subsystem: "sb.moe.kumone", category: "playback")
     var attemptedUnblockSources: Set<AudioSourceID> = []
     var currentUnblockSourceID: AudioSourceID?
@@ -443,6 +461,9 @@ final class PlayerService: ObservableObject {
                 // URL now, so the advance installs it instead of waiting on
                 // the network. The helper no-ops outside the last 10 s.
                 self.maybePreresolveNext()
+                // Stall watchdog (Phase 4): an installed item that stops
+                // advancing gets one fallback attempt per track.
+                self.checkPlaybackStall(at: seconds)
                 if self.isPlaying, self.lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) {
                     self.persistState()
                 }

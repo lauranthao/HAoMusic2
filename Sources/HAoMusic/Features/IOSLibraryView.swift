@@ -648,7 +648,7 @@ struct IOSLibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(albums) { album in
-                    NavigationLink(value: Destination.album(album.id)) {
+                    NavigationLink(value: Destination.album(album.id, nil)) {
                         CoverCardBody(
                             coverURL: album.picUrl?.resizedImageURL(384),
                             title: album.name,
@@ -669,7 +669,7 @@ struct IOSLibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Theme.Spacing.component) {
                 ForEach(artists) { artist in
-                    NavigationLink(value: Destination.artist(artist.id)) {
+                    NavigationLink(value: Destination.artist(artist.id, nil)) {
                         // Same cell as the search / similar-artist shelves
                         // (128pt circle, 10pt stack gap, 15pt name).
                         VStack(spacing: 10) {

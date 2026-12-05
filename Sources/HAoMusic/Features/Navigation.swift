@@ -12,6 +12,10 @@ private struct OpenDestinationKey: EnvironmentKey {
     static let defaultValue: (Destination) -> Void = { _ in }
 }
 
+private struct ReplaceDestinationKey: EnvironmentKey {
+    static let defaultValue: (Destination) -> Void = { _ in }
+}
+
 private struct PresentSettingsSheetKey: EnvironmentKey {
     static let defaultValue: () -> Void = {}
 }
@@ -33,6 +37,16 @@ extension EnvironmentValues {
     var openDestination: (Destination) -> Void {
         get { self[OpenDestinationKey.self] }
         set { self[OpenDestinationKey.self] = newValue }
+    }
+
+    /// Replaces the top destination on the current stack, in place:
+    /// platform switching (Phase 4, N7) swaps the page without
+    /// adding a history entry, so Back returns to where the listener
+    /// came from, not to the same page on the old platform. Appends
+    /// when the stack is empty.
+    var replaceDestination: (Destination) -> Void {
+        get { self[ReplaceDestinationKey.self] }
+        set { self[ReplaceDestinationKey.self] = newValue }
     }
 }
 
@@ -98,8 +112,12 @@ enum Destination: Hashable {
     case downloaded, downloadTasks
     case playlist(Int)
     case radarPlaylist(Int)
-    case album(Int)
-    case artist(Int)
+    /// Detail pages carry their platform (Phase 4, N7): a page
+    /// switched to another platform in place loads that platform's
+    /// data, not the current account's. Nil = the current platform
+    /// (every link that does not switch).
+    case album(Int, MusicProvider?)
+    case artist(Int, MusicProvider?)
     case artistSection(Int, ArtistSection)
     case librarySection(LibrarySection)
     case daily
@@ -147,10 +165,10 @@ struct DestinationsModifier: ViewModifier {
                     PlaylistDetailView(playlistID: id)
                 case .radarPlaylist(let id):
                     PlaylistDetailView(playlistID: id, recommendationContext: .radar)
-                case .album(let id):
-                    AlbumDetailView(albumID: id)
-                case .artist(let id):
-                    ArtistDetailView(artistID: id)
+                case .album(let id, let provider):
+                    AlbumDetailView(albumID: id, pageProvider: provider)
+                case .artist(let id, let provider):
+                    ArtistDetailView(artistID: id, pageProvider: provider)
                 case .artistSection(let id, let section):
                     ArtistSectionView(artistID: id, section: section)
                 case .librarySection(let section):

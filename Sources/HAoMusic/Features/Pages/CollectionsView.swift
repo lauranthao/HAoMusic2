@@ -70,7 +70,7 @@ struct CollectionsView: View {
                         } else {
                             CardGrid(minWidth: Theme.Layout.cardSize) {
                                 ForEach(Array(account.likedAlbums.enumerated()), id: \.element.id) { index, album in
-                                    NavigationLink(value: Destination.album(album.id)) {
+                                    NavigationLink(value: Destination.album(album.id, nil)) {
                                         CoverCardBody(
                                             coverURL: album.picUrl?.resizedImageURL(512),
                                             title: album.name,
@@ -90,7 +90,7 @@ struct CollectionsView: View {
                         } else {
                             CardGrid(minWidth: Theme.Layout.cardSize) {
                                 ForEach(Array(account.likedArtists.enumerated()), id: \.element.id) { index, artist in
-                                    NavigationLink(value: Destination.artist(artist.id)) {
+                                    NavigationLink(value: Destination.artist(artist.id, nil)) {
                                         VStack(spacing: 10) {
                                             RetryableArtworkImage(url: artist.picUrl?.resizedImageURL(384))
                                                 .frame(width: 128, height: 128)
