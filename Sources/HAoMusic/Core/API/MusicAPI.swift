@@ -1004,8 +1004,16 @@ enum MusicAPI {
     /// cannot download: no source has an address (all grey), the address is
     /// an HLS playlist, or the only address is a trial clip.
     static func songDownloadResource(track: Track, level: String,
+                                     pin: CustomSourcePin? = nil,
                                      client: MusicClient = .shared) async throws -> OfflineAudioResource {
         try Task.checkCancellation()
+        // A pinned download (Phase 7, N14) asks exactly one script,
+        // platform and tier — no race, no fallback to another source
+        // or to the track's own platform. A pin that fails fails the
+        // job with its reason, so a retry re-asks the same pin.
+        if let pin {
+            return try await pinnedDownloadResource(track: track, pin: pin)
+        }
         // Custom sources first. A download tap is an explicit request for
         // the song, so a failure the player remembered for it is cleared
         // first — the same rule manual playback follows — and the unlock
@@ -1023,6 +1031,19 @@ enum MusicAPI {
             return resource
         }
         throw OfflineAudioError.unavailable
+    }
+
+    /// The pinned download step (Phase 7, N14): one script, one
+    /// platform, one tier. The identity quality is the tier the
+    /// probe actually measured — the download validator still
+    /// decodes the file and checks its duration, so a trial clip
+    /// cannot pass as a full song.
+    private static func pinnedDownloadResource(track: Track, pin: CustomSourcePin) async throws -> OfflineAudioResource {
+        await UnblockFailureMemory.shared.remove(source: .custom, trackID: track.id)
+        guard let resolved = try await CustomAudioSourceProvider.resolvePinned(track: track, pin: pin),
+              !isStreamURL(resolved.url) else { throw OfflineAudioError.unavailable }
+        return try await provisionalDownloadResource(url: resolved.url, track: track, source: resolved.displayName,
+                                                     quality: resolved.servedQuality?.rawValue ?? AudioQuality.standard.rawValue)
     }
 
     /// The track's own platform's download step, and nothing else. Returns

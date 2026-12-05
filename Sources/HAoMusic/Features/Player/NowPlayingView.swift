@@ -80,6 +80,7 @@ struct NowPlayingView: View {
     @State private var regularColumnPage = RegularColumnPage.lyrics
     #if os(iOS)
     @State private var showSoundEffects = false
+    @State private var showSourcePicker = false
     #endif
 
     var body: some View {
@@ -217,6 +218,11 @@ struct NowPlayingView: View {
             isPresented: $showSoundEffects,
             settings: settings
         )
+        .sheet(isPresented: $showSourcePicker) {
+            if let track = player.currentTrack {
+                PlaybackSourcePicker(track: track)
+            }
+        }
         .modifier(OfflinePlaybackAlert(player: player, onDownloads: { onOpenDestination(.downloaded) },
             enabled: player.showNowPlaying && !(settings.nowPlayingMode == .minimal && showQueueOnMobile)))
         .modifier(MeteredDownloadAlert(enabled: player.showNowPlaying && !(settings.nowPlayingMode == .minimal && showQueueOnMobile)))
@@ -311,8 +317,18 @@ struct NowPlayingView: View {
         Menu {
             // Cross-platform versions of the playing song (Phase 4,
             // N6): switch in place, or see that a platform has none.
+            // The source picker (Phase 7, N15) sits beside it: the
+            // current platform's official tiers and every probed custom
+            // source for the song playing now. This picks the SOURCE;
+            // the menu above picks the PLATFORM (a different song
+            // version).
             if let track = player.currentTrack {
                 PlaybackPlatformMenuContent(track: track)
+                Button {
+                    showSourcePicker = true
+                } label: {
+                    Label("音源优选", systemImage: "arrow.up.arrow.down")
+                }
             }
             Button {
                 showSoundEffects = true

@@ -75,7 +75,7 @@ struct ArtistDetailView: View {
                     if !hotSongs.isEmpty {
                         // No trailing closure with largeTitle: the action
                         // must be explicit (see the W1 memberwise-init lesson).
-                        SectionHeader(title: "热门单曲", action: { openDestination(.artistSection(artistID, .songs)) }, largeTitle: true)
+                        SectionHeader(title: "热门单曲", action: { openDestination(.artistSection(artistID, .songs, pageProvider)) }, largeTitle: true)
                             .padding(.horizontal, Theme.Layout.contentInset)
                     }
                 } else if isLoading {
@@ -104,7 +104,7 @@ struct ArtistDetailView: View {
                 VStack(alignment: .leading, spacing: Theme.Layout.sectionSpacing) {
                     if !albums.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                            SectionHeader(title: "专辑", action: { openDestination(.artistSection(artistID, .albums)) }, largeTitle: true)
+                            SectionHeader(title: "专辑", action: { openDestination(.artistSection(artistID, .albums, pageProvider)) }, largeTitle: true)
                                 .padding(.horizontal, Theme.Layout.contentInset)
 
                             SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
@@ -119,7 +119,7 @@ struct ArtistDetailView: View {
 
                     if !epsAndSingles.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                            SectionHeader(title: "EP 与单曲", action: { openDestination(.artistSection(artistID, .singles)) }, largeTitle: true)
+                            SectionHeader(title: "EP 与单曲", action: { openDestination(.artistSection(artistID, .singles, pageProvider)) }, largeTitle: true)
                                 .padding(.horizontal, Theme.Layout.contentInset)
 
                             SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
@@ -134,13 +134,13 @@ struct ArtistDetailView: View {
 
                     if !similar.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
-                            SectionHeader(title: "相似歌手", action: { openDestination(.artistSection(artistID, .similar)) }, largeTitle: true)
+                            SectionHeader(title: "相似歌手", action: { openDestination(.artistSection(artistID, .similar, pageProvider)) }, largeTitle: true)
                                 .padding(.horizontal, Theme.Layout.contentInset)
 
                             SectionShelfScroll(edgeInset: Theme.Layout.contentInset,
                                                rowHeight: Theme.Layout.artistShelfHeight) {
                                 ForEach(Array(similar.enumerated()), id: \.element.id) { index, sim in
-                                    SimilarArtistCell(artist: sim)
+                                    SimilarArtistCell(artist: sim, pageProvider: pageProvider)
                                         .staggeredAppearance(index: index, id: "artist-similar-\(sim.id)")
                                 }
                             }
@@ -409,6 +409,18 @@ enum ArtistSection: String, Hashable {
 struct ArtistSectionView: View {
     let artistID: Int
     let section: ArtistSection
+    /// The platform this section shows (Phase 6 build #9 fix): nil =
+    /// the current platform. Passed down from the artist page that
+    /// opened this section, so a switched-platform page's sections
+    /// load and link on the same platform instead of the current one.
+    let pageProvider: MusicProvider? = nil
+
+    /// The platform whose data this section loads: the page provider
+    /// when set, the current account's platform otherwise — the same
+    /// rule as ArtistDetailView.effectiveProvider above.
+    private var effectiveProvider: MusicProvider {
+        pageProvider ?? MusicProviderContext.shared.current
+    }
 
     @State private var artistName: String?
     @State private var songs: [Track] = []
@@ -448,7 +460,7 @@ struct ArtistSectionView: View {
                     CardGrid(minWidth: Theme.Layout.cardSize) {
                         if section == .similar {
                             ForEach(Array(artists.enumerated()), id: \.element.id) { index, artist in
-                                SimilarArtistCell(artist: artist)
+                                SimilarArtistCell(artist: artist, pageProvider: pageProvider)
                                     .staggeredAppearance(index: index, id: "artist-section-similar-\(artist.id)")
                             }
                         } else {
@@ -505,7 +517,7 @@ struct ArtistSectionView: View {
         do {
             switch section {
             case .songs:
-                if MusicProviderContext.shared.current == .qishui {
+                if effectiveProvider == .qishui {
                     let page = try await PlatformMusicAPI.shared.qishuiArtistTracks(id: artistID, limit: 50, offset: offset)
                     try Task.checkCancellation()
                     artistName = page.name
@@ -513,19 +525,19 @@ struct ArtistSectionView: View {
                     offset += page.tracks.count
                     hasMore = page.hasMore && !page.tracks.isEmpty
                 } else {
-                    let result = try await MusicAPI.artist(id: artistID)
+                    let result = try await MusicAPI.artist(provider: effectiveProvider, id: artistID)
                     try Task.checkCancellation()
                     artistName = result.artist.name
                     songs = result.hotSongs
                     hasMore = false
                 }
             case .similar:
-                let result = try await MusicAPI.similarArtists(id: artistID)
+                let result = try await MusicAPI.similarArtists(provider: effectiveProvider, id: artistID)
                 try Task.checkCancellation()
                 artists = result
                 hasMore = false
             case .albums, .singles:
-                let result = try await MusicAPI.artistAlbums(id: artistID, limit: 60, offset: offset)
+                let result = try await MusicAPI.artistAlbums(provider: effectiveProvider, id: artistID, limit: 60, offset: offset)
                 try Task.checkCancellation()
                 let existing = Set(albums.map(\.id))
                 albums += result.hotAlbums.filter {
@@ -545,6 +557,10 @@ struct ArtistSectionView: View {
 /// 10pt stack gap, 15pt medium name, hairline stroke).
 private struct SimilarArtistCell: View {
     let artist: ArtistSummary
+    /// The platform the artist link opens on (Phase 6 build #9 fix):
+    /// nil = the current platform. Passed down from the page or
+    /// section that shows this cell.
+    let pageProvider: MusicProvider? = nil
 
     var body: some View {
         NavigationLink(value: Destination.artist(artist.id, pageProvider)) {

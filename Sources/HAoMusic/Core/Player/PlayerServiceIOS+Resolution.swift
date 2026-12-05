@@ -81,6 +81,8 @@ extension PlayerService {
         servedQuality = nil
         unblockSource = nil
         currentUnblockSourceID = nil
+        pinnedSource = nil
+        isSwitchingAudioQuality = false
         attemptedUnblockSources.removeAll()
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil

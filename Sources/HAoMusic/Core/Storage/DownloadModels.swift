@@ -52,16 +52,22 @@ struct DownloadJob: Codable, Identifiable {
     var metadataPending = true
     var retries = 0
     let createdAt: Date
+    /// The custom source this download is pinned to (Phase 7, N14):
+    /// a retry re-asks the same script, platform and tier instead of
+    /// re-racing. Nil = automatic (the unlock race picks). Optional,
+    /// so older catalogs decode it as nil.
+    var pin: CustomSourcePin?
 
     /// Downloads belong to the device, not to an account (Phase 2): a job
     /// carries no scope, so it survives an account switch. Older catalogs
     /// decode fine — their `accountScope` key is simply ignored.
-    init(track: Track, quality: String, owner: String, allowsMetered: Bool) {
+    init(track: Track, quality: String, owner: String, allowsMetered: Bool, pin: CustomSourcePin? = nil) {
         id = UUID()
         self.track = track
         self.quality = quality
         owners = [owner]
         self.allowsMetered = allowsMetered
+        self.pin = pin
         createdAt = Date()
     }
 

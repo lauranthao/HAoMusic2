@@ -72,6 +72,20 @@ final class CustomSourceStore: ObservableObject {
 
     @Published private(set) var latencies: [String: Latency] = [:]
 
+    /// Each script's last resolve time in seconds, in memory only
+    /// (Phase 7, I5): the parallel race records it so a script that
+    /// is always slow can be seen — and so the picker can rank by
+    /// measured speed. This is NOT the latency check above: that one
+    /// measures the fixed probe song and is shown in settings; this
+    /// one measures real resolves and is never displayed.
+    private(set) var lastScriptElapsed: [String: TimeInterval] = [:]
+
+    /// Records one script's resolve time. Called from the parallel
+    /// race after every script answers (or fails).
+    func recordScriptElapsed(_ id: String, seconds: TimeInterval) {
+        lastScriptElapsed[id] = seconds
+    }
+
     /// True while any source is being measured.
     var isMeasuringLatency: Bool { latencies.values.contains { $0 == .measuring } }
 

@@ -137,6 +137,10 @@ struct SettingsView: View {
                 Text("锁屏、控制中心与车载将不显示播放的歌曲")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
+                Toggle("播放时自动优选", isOn: $settings.autoPreferSource)
+                Text("播放中的歌曲低于 Hi-Res 时，自动切换到音质更高的自定义音源。已下载的歌曲不受影响")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
                 #endif
             }
             #if os(macOS)

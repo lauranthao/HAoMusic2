@@ -249,7 +249,7 @@ struct UnblockFailure: Sendable {
 }
 
 /// A source's definite answer that it cannot serve the song.
-enum UnblockMiss: LocalizedError, Equatable {
+enum UnblockMiss: LocalizedError, Equatable, Sendable {
     /// The platform has no copy of the same recording.
     case noMatch
     /// It has the recording but gave no full stream.

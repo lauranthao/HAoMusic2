@@ -149,7 +149,7 @@ struct CustomSourcesSection: View {
             }
             .disabled(store.sources.isEmpty)
 
-            Text("HAo Music 不提供、也不推荐任何音源；脚本来自第三方，导入即代表你自行承担风险。导入的脚本只在本地运行，不会上传。")
+            Text(DownloadConsent.notice)
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
         }

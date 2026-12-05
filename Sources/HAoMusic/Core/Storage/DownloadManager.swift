@@ -304,12 +304,12 @@ final class DownloadManager: ObservableObject {
         try? await persist()
     }
 
-    func enqueue(track: Track, quality: String, allowsMetered: Bool) async {
-        await enqueue(tracks: [track], owner: "single:\(track.id)", name: nil, quality: quality, allowsMetered: allowsMetered)
+    func enqueue(track: Track, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil) async {
+        await enqueue(tracks: [track], owner: "single:\(track.id)", name: nil, quality: quality, allowsMetered: allowsMetered, pin: pin)
     }
 
     @discardableResult
-    func enqueue(tracks: [Track], owner: String, name: String?, quality: String, allowsMetered: Bool) async -> Bool {
+    func enqueue(tracks: [Track], owner: String, name: String?, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil) async -> Bool {
         await start()
         guard isReady else { return false }
         guard !tracks.isEmpty else { return false }
@@ -335,7 +335,7 @@ final class DownloadManager: ObservableObject {
                     if job.status == .downloading { catalog.jobs[i].allowsMetered = true }
                     else { resumableIDs.insert(job.id) }
                 }
-            } else { catalog.jobs.append(DownloadJob(track: track, quality: quality, owner: owner, allowsMetered: allowsMetered)) }
+            } else { catalog.jobs.append(DownloadJob(track: track, quality: quality, owner: owner, allowsMetered: allowsMetered, pin: pin)) }
         }
         if name != nil {
             let obsolete = catalog.jobs.filter { $0.owners.contains(owner) && !seen.contains($0.track.id) }.map(\.id)
@@ -651,7 +651,16 @@ final class DownloadManager: ObservableObject {
                 try await persist()
                 return
             }
-            let resource = try await resolver(job.track, job.quality)
+            // A pinned job re-asks its pin (Phase 7, N14): the same
+            // script, platform and tier, every time — a retry never
+            // silently re-races to another source. The injected
+            // resolver only serves automatic jobs.
+            let resource: OfflineAudioResource
+            if let pin = job.pin {
+                resource = try await MusicAPI.songDownloadResource(track: job.track, level: job.quality, pin: pin)
+            } else {
+                resource = try await resolver(job.track, job.quality)
+            }
             guard current(job), let i = index(job.id) else { return }
             guard network.permits(catalog.jobs[i]) else {
                 catalog.jobs[i].status = .waitingNetwork

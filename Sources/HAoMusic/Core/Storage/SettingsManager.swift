@@ -28,6 +28,14 @@ enum AudioQuality: String, CaseIterable, Identifiable {
         case .hires: return String(localized: "高解析")
         }
     }
+
+    /// The tier's position in the quality order, standard first. The
+    /// source pickers rank measured tiers by this, never by a label.
+    var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+extension AudioQuality: Comparable {
+    static func < (lhs: AudioQuality, rhs: AudioQuality) -> Bool { lhs.rank < rhs.rank }
 }
 
 enum DownloadQuality: String, CaseIterable, Identifiable {
@@ -172,6 +180,7 @@ final class SettingsManager: ObservableObject {
         static let verbatimLyrics = "settings.verbatimLyrics"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
+        static let autoPreferSource = "settings.autoPreferSource"
         static let autoCheckUpdates = "settings.autoCheckUpdates"
         static let desktopLyrics = "settings.showDesktopLyrics"
         #if os(macOS)
@@ -226,6 +235,14 @@ final class SettingsManager: ObservableObject {
             return AudioQuality(rawValue: rank[min(playback, ceiling)]) ?? audioQuality
         }
         return fixed
+    }
+
+    /// Whether the player automatically offers a strictly better
+    /// custom source while a song plays below Hi-Res (Phase 7, N15).
+    /// Off by default: the listener opts in. Downloaded songs are
+    /// never switched, whatever this is set to.
+    @Published var autoPreferSource: Bool {
+        didSet { UserDefaults.standard.set(autoPreferSource, forKey: Keys.autoPreferSource) }
     }
 
     static let audioCacheSizeRangeMB = 100...10_000
@@ -627,6 +644,7 @@ final class SettingsManager: ObservableObject {
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
+        autoPreferSource = defaults.object(forKey: Keys.autoPreferSource) as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         #if os(macOS)

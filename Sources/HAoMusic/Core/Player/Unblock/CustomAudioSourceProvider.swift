@@ -3,19 +3,21 @@ import Foundation
 /// Unlocks a track through a user-imported LX Music custom source, when the
 /// track cannot play on its own platform.
 ///
-/// For each enabled script, in list order: the track's own platform first
-/// (its song ID is known), then the searchable platforms, looking the song
-/// up by name and artist. Each platform is tried from the wanted tier
-/// down to `128k` before moving on; the first playable address wins. A
-/// script that errors on every platform reports the first platform's
-/// error; only a script that cleanly misses everywhere returns `nil`,
-/// and only zero scripts (or all clean misses) lets this provider return
-/// `nil` — any script error is thrown as one aggregated failure.
+/// The enabled scripts run in parallel (I5, Phase 7), each with its own
+/// 8-second budget inside the 25-second source budget; the earliest
+/// script in list order wins once every script before it has failed or
+/// the preference window has elapsed. For each script: the track's own
+/// platform first (its song ID is known), then the searchable platforms,
+/// looking the song up by name and artist. Each platform is tried from
+/// the wanted tier down to `128k` before moving on; the first playable
+/// address wins. A script that errors on every platform reports the
+/// first platform's error; only a script that cleanly misses everywhere
+/// returns `nil`, and only zero scripts (or all clean misses) lets this
+/// provider return `nil` — any script error is thrown as one aggregated
+/// failure.
 struct CustomAudioSourceProvider: AudioSourceProvider {
     var id: AudioSourceID { .custom }
     var displayName: String { AudioSourceID.custom.displayName }
-
-    private static let probeTimeout: TimeInterval = 6
 
     /// One script's own budget inside the 25-second source budget: a slow
     /// script at the head of the list must not starve the scripts after
@@ -42,7 +44,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
 
     /// The LX quality token for one explicit tier, instead of the
     /// playback quality. Downloads pass their requested tier here.
-    private static func wantedToken(for quality: AudioQuality) -> String {
+    static func wantedToken(for quality: AudioQuality) -> String {
         switch quality {
         case .standard: return "128k"
         case .higher, .exhigh: return "320k"
@@ -64,6 +66,35 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     func resolve(track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource? {
         try await resolve(track: track, wanted: Self.wantedToken(for: quality)) { platform in
             try await Self.musicInfo(for: track, platform: platform)
+        }
+    }
+
+    /// Resolves exactly one pinned script for a track (Phase 7, N14):
+    /// the picker, a pinned download retry, or a pinned playback
+    /// switch asks this script, this platform, this tier — no race,
+    /// no fallback to another script. Returns `nil` only when the
+    /// script cleanly misses (platform dropped, or no match); throws
+    /// when the script is gone (deleted or disabled) or its stream
+    /// fails the same probe the unlock path uses. The 8-second
+    /// per-script budget applies here too, so a stuck script cannot
+    /// hang a switch or a download forever.
+    static func resolvePinned(track: Track, pin: CustomSourcePin) async throws -> ResolvedAudioSource? {
+        let store = await CustomSourceStore.shared
+        guard let source = await store.enabledSources.first(where: { $0.id == pin.sourceID }) else {
+            throw UnblockMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除或停用"))
+        }
+        return try await UnblockService.withTimeout(Self.perScriptTimeout) {
+            let (runtime, capabilities) = try await store.runtime(for: source.id)
+            // The pin's platform must still be declared by the script;
+            // a script update that drops the platform is a clean miss.
+            guard capabilities[pin.platform] != nil else { return nil }
+            guard let info = try await Self.musicInfo(for: track, platform: pin.platform) else { return nil }
+            let address = try await runtime.musicURL(platform: pin.platform, quality: pin.token, musicInfo: info)
+            guard let url = LXScriptRuntime.url(address),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil
+            else { throw UnblockMiss.noStream(String(localized: "返回的播放地址无效")) }
+            let served = try await Self.validate(url, track: track)
+            return ResolvedAudioSource(id: .custom, displayName: source.name, url: url, servedQuality: served)
         }
     }
 
@@ -122,44 +153,191 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         }
     }
 
+    /// One script's answer, in parallel (I5, Phase 7): scripts no
+    /// longer run one after another. Each script gets its own small
+    /// budget inside the group (see `perScriptTimeout`); the group
+    /// itself is capped at 4 scripts at once, and the preference
+    /// window (see `resolve(track:wanted:musicInfo:)`) decides when
+    /// an earlier script stops blocking a later one's answer. A
+    /// script that times out counts as an ordinary error for that
+    /// script only — it is not remembered, and the next script still
+    /// gets its turn. The runtime load is part of the script's work:
+    /// a slow load counts against that script, not the round.
+    /// One script's answer, in parallel (I5, Phase 7): scripts no
+    /// longer run one after another. Each script gets its own small
+    /// budget inside the group (see `perScriptTimeout`); the group
+    /// itself is capped at 4 scripts at once, and the preference
+    /// window (see `resolve(track:wanted:musicInfo:)`) decides when
+    /// an earlier script stops blocking a later one's answer. The
+    /// runtime load is part of the script's work: a slow load counts
+    /// against that script, not the round. A script that times out
+    /// counts as an ordinary error for that script only — it is not
+    /// remembered, and the next script still gets its turn.
+    private static func resolveOneScriptResult(
+        source: CustomSource,
+        track: Track,
+        musicInfo: @escaping (String) async throws -> [String: Any]?,
+        wanted: String
+    ) async -> (outcome: ScriptOutcome, elapsed: TimeInterval) {
+        let start = ContinuousClock.now
+        func elapsed() -> TimeInterval {
+            let duration = ContinuousClock.now - start
+            return TimeInterval(duration.components.seconds)
+                + TimeInterval(duration.components.attoseconds) / 1_000_000_000_000_000_000
+        }
+        do {
+            let store = await CustomSourceStore.shared
+            let (runtime, capabilities) = try await store.runtime(for: source.id)
+            let resolved = try await UnblockService.withTimeout(Self.perScriptTimeout) {
+                try await Self.resolveOneScript(
+                    runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo, wanted: wanted
+                )
+            }
+            if let resolved { return (.found(resolved), elapsed()) }
+            return (.missed, elapsed())
+        } catch is CancellationError {
+            return (.cancelled, elapsed())
+        } catch {
+            if let miss = error as? UnblockMiss {
+                return (.failed(reason: miss.errorDescription ?? "", miss: miss), elapsed())
+            }
+            return (.failed(reason: error.localizedDescription, miss: nil), elapsed())
+        }
+    }
+
+    /// One script's outcome, as a value the group can carry: a stream,
+    /// a clean miss, a failure with its reason (and the typed miss
+    /// when the failure is one, so the round can remember it by kind),
+    /// or a cancellation. Errors never travel as values — the group
+    /// event must stay `Sendable` (see `UnblockService.race`).
+    private enum ScriptOutcome: Sendable {
+        case found(ResolvedAudioSource)
+        case missed
+        case failed(reason: String, miss: UnblockMiss?)
+        case cancelled
+    }
+
     private func resolve(track: Track, wanted: String, musicInfo: @escaping (String) async throws -> [String: Any]?) async throws -> ResolvedAudioSource? {
         let store = await CustomSourceStore.shared
-        var failure = Failure(reasons: [])
-        // The first definite "no stream" answer, kept only when every
-        // script that errored answered that way — then the failure is a
-        // typed miss the unlock service can remember by kind, instead of
-        // an aggregate "try again later".
-        var firstMiss: UnblockMiss?
-        var allMiss = true
-        for source in await store.enabledSources {
-            do {
-                let (runtime, capabilities) = try await store.runtime(for: source.id)
-                // Each script gets its own small budget: a slow script at
-                // the head of the list must not eat the whole 25-second
-                // source budget and starve the scripts after it. A script
-                // that times out counts as an ordinary error for that
-                // script only — it is not remembered, and the next script
-                // still gets its turn.
-                let resolved = try await UnblockService.withTimeout(Self.perScriptTimeout) {
-                    try await Self.resolveOneScript(
-                        runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo, wanted: wanted
-                    )
+        let sources = await store.enabledSources
+        guard !sources.isEmpty else { return nil }
+        // I5 (Phase 7): the scripts run in parallel. The outer
+        // 25-second cap in `UnblockService.attempt` still bounds the
+        // total, and each script keeps its own 8-second budget inside
+        // the group. The preference window is 8 seconds on Wi-Fi and
+        // 4 seconds on a metered connection: the earliest script in
+        // list order wins once every script before it has failed or
+        // missed, or once the window has elapsed — after that, any
+        // ready stream wins. A script that is always slow therefore
+        // stops eating the round: its stream can still win, but only
+        // after the window, never by blocking the rest. The window is
+        // the guard; per-script elapsed times are recorded on the
+        // store (`lastScriptElapsed`) for the picker ranking and for
+        // tuning, not for the decision itself.
+        let window: TimeInterval = await MainActor.run {
+            let network = DownloadManager.shared.network
+            return (network.expensive || network.constrained) ? 4 : 8
+        }
+        let outcome = await withTaskGroup(of: ScriptEvent.self) { group in
+            var next = 0
+            func addNext() {
+                guard next < sources.count else { return }
+                let index = next
+                next += 1
+                let source = sources[index]
+                group.addTask {
+                    let (outcome, elapsed) = await Self.resolveOneScriptResult(
+                        source: source, track: track, musicInfo: musicInfo, wanted: wanted)
+                    return .finished(index, outcome, elapsed)
                 }
-                if let resolved { return resolved }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                failure.reasons.append((source.name, error.localizedDescription))
-                if let miss = error as? UnblockMiss {
+            }
+            for _ in 0..<min(4, sources.count) { addNext() }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(window))
+                return .windowElapsed
+            }
+            var states = Array(repeating: ScriptState.pending, count: sources.count)
+            var windowElapsed = false
+            func decide() -> ResolveOutcome? {
+                for state in states {
+                    switch state {
+                    case .pending:
+                        // An earlier script may still answer first:
+                        // wait for it, unless the window has elapsed —
+                        // then any ready stream wins.
+                        if !windowElapsed { return nil }
+                    case .done(.found(let resolved)):
+                        return .winner(resolved)
+                    case .done(.missed), .done(.failed), .done(.cancelled):
+                        continue
+                    }
+                }
+                return nil
+            }
+            for await event in group {
+                if Task.isCancelled { group.cancelAll(); return .failure(CancellationError()) }
+                switch event {
+                case .finished(let index, let result, let elapsed):
+                    if case .cancelled = result {
+                        group.cancelAll()
+                        return .failure(CancellationError())
+                    }
+                    states[index] = .done(result)
+                    await store.recordScriptElapsed(sources[index].id, seconds: elapsed)
+                    addNext()
+                case .windowElapsed:
+                    windowElapsed = true
+                }
+                if let decision = decide() { return decision }
+                // No winner yet: when nothing is pending any more,
+                // the round is over.
+                if !states.contains(where: { if case .pending = $0 { return true }; return false }) {
+                    break
+                }
+            }
+            // A cancelled round must not be aggregated into a failure.
+            if Task.isCancelled { return .failure(CancellationError()) }
+            // No winner: aggregate the failures the way the serial
+            // loop did — a clean miss everywhere is nil, a unanimous
+            // typed miss is remembered by kind, anything else is one
+            // aggregated failure.
+            var reasons: [(script: String, reason: String)] = []
+            var firstMiss: UnblockMiss?
+            var allMiss = true
+            for (index, state) in states.enumerated() {
+                guard case .done(.failed(let reason, let miss)) = state else { continue }
+                reasons.append((sources[index].name, reason))
+                if let miss {
                     if firstMiss == nil { firstMiss = miss }
                 } else {
                     allMiss = false
                 }
             }
+            if reasons.isEmpty { return .none }
+            if allMiss, let firstMiss { return .failure(firstMiss) }
+            return .failure(Failure(reasons: reasons))
         }
-        if failure.reasons.isEmpty { return nil }
-        if allMiss, let firstMiss { throw firstMiss }
-        throw failure
+        switch outcome {
+        case .winner(let resolved): return resolved
+        case .none: return nil
+        case .failure(let error): throw error
+        }
+    }
+
+    private enum ScriptState: Sendable {
+        case pending
+        case done(ScriptOutcome)
+    }
+
+    private enum ScriptEvent: Sendable {
+        case finished(Int, ScriptOutcome, TimeInterval)
+        case windowElapsed
+    }
+
+    private enum ResolveOutcome {
+        case winner(ResolvedAudioSource)
+        case none
+        case failure(Error)
     }
 
     /// One script: every platform it declares, each from the wanted tier
@@ -335,18 +513,18 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
 
     /// Reads the first bytes of an address and throws when it is not a
     /// full stream: refused, not audio, only a preview, or a server that
-    /// stays silent. Reuses the unlock probe, with the same verdicts —
-    /// a probe that cannot connect leaves the verdict to this throw
-    /// instead of the player's leniency.
+    /// stays silent. Reuses the shared probe (`AudioProbe`), with the
+    /// same verdicts — a probe that cannot connect leaves the verdict
+    /// to this throw instead of the player's leniency.
     private static func firstAudioBytes(_ url: URL) async throws {
-        var probe = await Self.probe(url, ranged: true)
+        var probe = await AudioProbe.probe(url, ranged: true)
         // Some servers refuse a range but serve the file.
-        if case .refused = probe { probe = await Self.probe(url, ranged: false) }
+        if case .refused = probe { probe = await AudioProbe.probe(url, ranged: false) }
         switch probe {
         case .file(let header, let byteCount):
-            let bitrate = Self.estimatedBitrate(byteCount: byteCount, durationSeconds: Double(latencyDurationMS) / 1000)
+            let bitrate = AudioProbe.estimatedBitrate(byteCount: byteCount, durationSeconds: Double(latencyDurationMS) / 1000)
             // AAC in MP4 sounds full at rates where an MP3 could only be a preview.
-            let minimum = Self.isMP4(header) ? CustomSourceLogic.minimumBitrate / 2 : CustomSourceLogic.minimumBitrate
+            let minimum = AudioProbe.isMP4(header) ? CustomSourceLogic.minimumBitrate / 2 : CustomSourceLogic.minimumBitrate
             if let bitrate, bitrate < minimum {
                 throw UnblockMiss.noStream(String(localized: "仅提供试听片段"))
             }
@@ -365,8 +543,9 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     /// KuWo song id is carried on the track. Qishui tracks have no own
     /// platform — their id lives in another id space, so no platform
     /// gets the track id directly; every platform is searched by name
-    /// instead.
-    private static func ownPlatform(of track: Track) -> String? {
+    /// instead. Internal so the picker engine (`DownloadSourceSearch`)
+    /// tries platforms in the same order.
+    static func ownPlatform(of track: Track) -> String? {
         if track.qqMid != nil { return "tx" }
         if track.kugouHash != nil { return "kg" }
         if track.bodianMusicID != nil { return "kw" }
@@ -405,7 +584,9 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     /// the song there. The full shape (base fields above plus the platform
     /// id) is what name-based scripts — parsers that search by title and
     /// artist — need; a bare song id alone left them with nothing to search.
-    private static func musicInfo(for track: Track, platform: String) async throws -> [String: Any]? {
+    /// Internal so the picker engine (`DownloadSourceSearch`) builds the
+    /// same `musicInfo` the unlock race does.
+    static func musicInfo(for track: Track, platform: String) async throws -> [String: Any]? {
         var info = Self.baseInfo(for: track, platform: platform)
         switch platform {
         case "wy":
@@ -497,27 +678,38 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         return (mid, match.qqMediaMid, match.id)
     }
 
-    /// Reads the first bytes of the address to learn its format and size, and
-    /// drops previews: a short file over a full-length track reads as a very
-    /// low bitrate. Returns the tier the probe actually measured, or `nil`
-    /// when the probe could not tell. Only a definite refusal rejects the
-    /// address; a probe that cannot connect or times out leaves the verdict
-    /// to the player.
-    private static func validate(_ url: URL, track: Track) async throws -> AudioQuality? {
-        var probe = await Self.probe(url, ranged: true)
+    /// The probe verdict on one candidate URL, with the details the
+    /// picker shows: the tier actually measured, the format, the size
+    /// and the bitrate. Throws the same reasons `validate` throws
+    /// (trial, refused, not audio); returns `nil` when the probe
+    /// could not tell (no data) — the player is lenient about that,
+    /// the picker is not. One implementation serves both, so a probed
+    /// stream and a picked stream are judged by the same probe.
+    struct ProbeDetail: Sendable {
+        let quality: AudioQuality?
+        let format: OfflineAudioFormat?
+        let byteCount: Int64?
+        let bitrate: Double?
+    }
+
+    static func probeCandidate(_ url: URL, track: Track) async throws -> ProbeDetail? {
+        var probe = await AudioProbe.probe(url, ranged: true)
         // Some servers refuse a range but serve the file.
-        if case .refused = probe { probe = await Self.probe(url, ranged: false) }
+        if case .refused = probe { probe = await AudioProbe.probe(url, ranged: false) }
         switch probe {
         case .file(let header, let byteCount):
             let seconds = Double(track.durationMS) / 1000
-            let bitrate = Self.estimatedBitrate(byteCount: byteCount, durationSeconds: seconds)
+            let bitrate = AudioProbe.estimatedBitrate(byteCount: byteCount, durationSeconds: seconds)
             // AAC in MP4 sounds full at rates where an MP3 could only be a preview.
-            let minimum = Self.isMP4(header) ? CustomSourceLogic.minimumBitrate / 2 : CustomSourceLogic.minimumBitrate
+            let minimum = AudioProbe.isMP4(header) ? CustomSourceLogic.minimumBitrate / 2 : CustomSourceLogic.minimumBitrate
             if let bitrate, bitrate < minimum {
                 throw UnblockMiss.noStream(String(localized: "仅提供试听片段"))
             }
-            return AudioQualityCheck.flacTier(header: header)
-                ?? AudioQualityCheck.lossyTier(bitrate: bitrate.map { $0 * 0.95 })
+            return ProbeDetail(
+                quality: AudioProbe.servedQuality(header: header, bitrate: bitrate),
+                format: AudioProbe.format(header: header),
+                byteCount: byteCount.map { Int64($0) },
+                bitrate: bitrate)
         case .refused(let status):
             throw UnblockMiss.noStream(String(localized: "播放地址已失效（HTTP \(status)）"))
         case .notAudio:
@@ -527,50 +719,14 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         }
     }
 
-    private enum ProbeResult {
-        case file(header: Data, byteCount: Double?)
-        case refused(Int)
-        case notAudio
-        case unknown
-    }
-
-    private static func probe(_ url: URL, ranged: Bool) async -> ProbeResult {
-        var request = URLRequest(url: url, timeoutInterval: Self.probeTimeout)
-        if ranged { request.setValue("bytes=0-41", forHTTPHeaderField: "Range") }
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request),
-              let http = response as? HTTPURLResponse else { return .unknown }
-        guard (200...299).contains(http.statusCode) else {
-            return (400...499).contains(http.statusCode) ? .refused(http.statusCode) : .unknown
-        }
-        let type = http.mimeType?.lowercased() ?? ""
-        if type == "text/html" || type == "application/json" { return .notAudio }
-        var header = Data()
-        do {
-            for try await byte in bytes {
-                header.append(byte)
-                if header.count == 42 { break }
-            }
-        } catch { return .unknown }
-        return .file(header: header, byteCount: Self.contentLength(http).map(Double.init))
-    }
-
-    private static func contentLength(_ http: HTTPURLResponse) -> Int64? {
-        if http.statusCode == 206,
-           let range = http.value(forHTTPHeaderField: "Content-Range"),
-           let total = range.split(separator: "/").last, let value = Int64(total) { return value }
-        if http.statusCode == 200 {
-            return http.expectedContentLength > 0 ? http.expectedContentLength : nil
-        }
-        return nil
-    }
-
-    private static func estimatedBitrate(byteCount: Double?, durationSeconds: Double) -> Double? {
-        guard let byteCount, durationSeconds > 0 else { return nil }
-        return byteCount * 8 / durationSeconds
-    }
-
-    private static func isMP4(_ header: Data) -> Bool {
-        header.count >= 8 && header.dropFirst(4).prefix(4).elementsEqual(Data("ftyp".utf8))
+    /// Reads the first bytes of the address to learn its format and size, and
+    /// drops previews: a short file over a full-length track reads as a very
+    /// low bitrate. Returns the tier the probe actually measured, or `nil`
+    /// when the probe could not tell. Only a definite refusal rejects the
+    /// address; a probe that cannot connect or times out leaves the verdict
+    /// to the player. Shared with the picker engine (`DownloadSourceSearch`)
+    /// so a probed stream and a picked stream are judged by the same probe.
+    static func validate(_ url: URL, track: Track) async throws -> AudioQuality? {
+        try await probeCandidate(url, track: track)?.quality
     }
 }

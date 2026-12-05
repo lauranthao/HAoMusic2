@@ -12,6 +12,7 @@ struct TrackDownloadButton: View {
     @State private var isSubmitting = false
     @State private var confirmRemoval = false
     @State private var isRemoving = false
+    @State private var showSourcePicker = false
 
     init(track: Track, isVisible: Bool = true) {
         self.track = track
@@ -70,6 +71,9 @@ struct TrackDownloadButton: View {
             Button("移除下载", role: .destructive) { removeDownload() }
             Button("取消", role: .cancel) {}
         }
+        .sheet(isPresented: $showSourcePicker) {
+            DownloadSourcePicker(track: track)
+        }
         .contextMenu {
             if let jobID = state.jobID, let status {
                 if [.queued, .resolving, .downloading, .waitingNetwork].contains(status) {
@@ -100,6 +104,14 @@ struct TrackDownloadButton: View {
         // guests too, same as the bulk download button.
         let jobID = state.jobID
         if isActive, let jobID { submit { await downloads.cancel(jobID) }; return }
+        // A plain tap with custom sources opens the source picker (Phase
+        // 7, N14): the listener picks the script, or the automatic
+        // choice. A tier picked from the context menu, and a tap with
+        // no custom source, go straight to the old automatic enqueue.
+        if jobID == nil, quality == nil, customSources.hasEnabledSources {
+            showSourcePicker = true
+            return
+        }
         MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
             submit {
                 if let jobID { await downloads.resume(jobID, allowsMetered: metered) }

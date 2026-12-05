@@ -274,6 +274,13 @@ final class PlayerService: ObservableObject {
     static let resolveLog = Logger(subsystem: "sb.moe.kumone", category: "playback")
     var attemptedUnblockSources: Set<AudioSourceID> = []
     var currentUnblockSourceID: AudioSourceID?
+    /// The custom source the playing song was pinned to by a manual
+    /// source choice (Phase 7, N15). A track change clears it; a retry
+    /// re-asks the same pin. Nil = no pin (automatic).
+    var pinnedSource: PinnedPlaybackSource?
+    /// True while a manual source switch is resolving its new stream.
+    /// The picker shows "正在切换音源…" while this is set.
+    @Published var isSwitchingAudioQuality = false
     /// Failures the current track already hit, merged into the toast when
     /// the track finally cannot play: the official reason plus one line
     /// per source that was tried and failed.
@@ -487,6 +494,11 @@ final class PlayerService: ObservableObject {
         if SettingsManager.shared.enableAudioCache {
             Task { try? await AudioCache.shared.enforce(maximumSizeMB: await SettingsManager.shared.effectiveAudioCacheSizeMB()) }
         }
+        // Auto source preference (Phase 7, N15): once per track, offer
+        // a strictly better custom source when the serving tier is
+        // below Hi-Res. Attached last: it only observes, never drives
+        // the restore.
+        AutoSourcePreference.shared.startObserving(player: self)
         restoreState()
     }
 

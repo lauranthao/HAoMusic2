@@ -118,7 +118,7 @@ enum Destination: Hashable {
     case radarPlaylist(Int)
     case album(Int, MusicProvider?)
     case artist(Int, MusicProvider?)
-    case artistSection(Int, ArtistSection)
+    case artistSection(Int, ArtistSection, MusicProvider?)
     case librarySection(LibrarySection)
     case daily
     case likedSongs
@@ -175,8 +175,8 @@ struct DestinationsModifier: ViewModifier {
                     AlbumDetailView(albumID: id, pageProvider: provider)
                 case .artist(let id, let provider):
                     ArtistDetailView(artistID: id, pageProvider: provider)
-                case .artistSection(let id, let section):
-                    ArtistSectionView(artistID: id, section: section)
+                case .artistSection(let id, let section, let provider):
+                    ArtistSectionView(artistID: id, section: section, pageProvider: provider)
                 case .librarySection(let section):
                     LibrarySectionView(section: section)
                 case .daily:
