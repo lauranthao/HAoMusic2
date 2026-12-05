@@ -120,6 +120,7 @@ enum Theme {
         static let badge: CGFloat = 4
         static let small: CGFloat = 6
         static let standard: CGFloat = 8
+        static let medium: CGFloat = 10
         static let large: CGFloat = 12
         /// Wide-header artwork (detail headers); cover cards stay
         /// `standard` (8) and hero artwork stays `large` (12).

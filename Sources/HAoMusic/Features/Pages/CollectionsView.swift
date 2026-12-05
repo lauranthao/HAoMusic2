@@ -67,8 +67,8 @@ struct CollectionsView: View {
     }
 
     private func openAlbumCard(_ item: CoverFlowItem) {
-        guard case let .album(ids, _) = item.target, let (provider, id) = ids.first else { return }
-        openDestination(.album(id, provider))
+        guard case let .album(ids, _) = item.target, let first = ids.first else { return }
+        openDestination(.album(first.id, first.provider))
     }
 
     /// Platforms that can supply this tab's collections, in the user's order.

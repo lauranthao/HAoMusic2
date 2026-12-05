@@ -22,7 +22,7 @@ struct LibraryAccountEntry: Identifiable {
         let mode = AggregateMode.shared
         return mode.providers.compactMap { provider in
             if provider == AccountStore.shared.provider, let profile = AccountStore.shared.profile {
-                return LibraryAccountEntry(provider: provider, nickname: profile.nickname, avatarURL: profile.avatarUrl)
+                return LibraryAccountEntry(provider: provider, nickname: profile.nickname, avatarURL: profile.avatarUrl.flatMap(URL.init(string:)))
             }
             guard let item = mode.account(of: provider) else { return nil }
             return LibraryAccountEntry(provider: provider, nickname: item.nickname, avatarURL: item.avatarURL.flatMap(URL.init(string:)))
@@ -148,7 +148,7 @@ struct LibraryAccountHeader: View {
     private func avatarImage(for entry: LibraryAccountEntry, size: CGFloat) -> some View {
         Group {
             if let avatarURL = entry.avatarURL {
-                CachedAsyncImage(url: avatarURL.resizedImageURL(256))
+                CachedAsyncImage(url: avatarURL.absoluteString.resizedImageURL(256))
                     .frame(width: size, height: size)
                     .clipShape(Circle())
             } else {

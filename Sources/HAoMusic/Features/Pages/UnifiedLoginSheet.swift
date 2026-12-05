@@ -42,7 +42,7 @@ struct PlatformLoginPanel: View {
                         Text(item.shortName)
                             .font(Theme.Typography.secondary.weight(.semibold))
                             .frame(width: 44, height: 44)
-                            .background(provider == item ? Theme.accentGradient : Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+                            .background(provider == item ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.accent.opacity(0.08)), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
                             .foregroundStyle(provider == item ? .white : .primary)
                             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
                                 .strokeBorder(provider == item ? .clear : .primary.opacity(0.12), lineWidth: 0.5))
