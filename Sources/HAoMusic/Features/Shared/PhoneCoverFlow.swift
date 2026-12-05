@@ -52,6 +52,7 @@ extension View {
     /// navigation stack (no destination) publishes nothing; a page
     /// embedded in another page passes `enabled: false` and lets the
     /// outer page's own queue govern the destination.
+    @ViewBuilder
     func phoneCoverFlow(title: String, tracks: [Track], isLoading: Bool, cover: String?,
                         source: PlaySource, context: PlayContext?, enabled: Bool = true) -> some View {
         #if os(iOS)
@@ -208,7 +209,7 @@ struct PhoneCoverFlow: View {
             return (String(localized: "我的收藏"), items, nil)
         case .songs(let destination):
             let songs = center.songs[destination]
-            return (songs?.title ?? "", songs.map { center.cards(of: destination) } ?? [], songs)
+            return (songs?.title ?? "", songs.map { _ in center.cards(of: destination) } ?? [], songs)
         }
     }
 
