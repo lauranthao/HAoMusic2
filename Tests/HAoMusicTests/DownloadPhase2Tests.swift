@@ -20,6 +20,7 @@ import XCTest
 /// (`OfflineAudio.swift` imports CryptoKit + UniformTypeIdentifiers) and
 /// `String(localized:)` does not compile on the Linux toolchain.
 /// No production code was copied into a harness.
+@MainActor
 final class DownloadPhase2Tests: XCTestCase {
 
     // MARK: - Tolerant status decoding
@@ -165,7 +166,8 @@ final class DownloadPhase2Tests: XCTestCase {
         XCTAssertNotNil(adopted, "The re-keyed row must exist under the device scope")
         XCTAssertEqual(adopted?.descriptor.identity.accountScope, DownloadManager.scope)
         XCTAssertEqual(adopted?.retainedBy, ["download:test"])
-        XCTAssertNil(try await store.record(id: record.id), "The old-scope row must be gone")
+        let oldRow = try await store.record(id: record.id)
+        XCTAssertNil(oldRow, "The old-scope row must be gone")
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldAudioURL.path),
                        "The old-scope file must be gone")
         let newAudioURL = dir.appendingPathComponent(newIdentity.scopeDirectory)
