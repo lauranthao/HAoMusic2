@@ -19,10 +19,10 @@ final class PlatformOrderStore: ObservableObject {
 
     /// The built-in order: NetEase and QQ first, then Kugou, Qishui,
     /// Bodian — the 0.1.x order extended to all five platforms.
-    static let defaultOrder: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
+    nonisolated static let defaultOrder: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
 
-    private static let orderKey = "music.platformOrder.v1"
-    private static let replacementOptOutKey = "music.preferredReplacementOptOut.v1"
+    private nonisolated static let orderKey = "music.platformOrder.v1"
+    private nonisolated static let replacementOptOutKey = "music.preferredReplacementOptOut.v1"
 
     /// The current order, normalized: every known provider exactly
     /// once, in the user's order; providers missing from storage are
@@ -97,7 +97,7 @@ final class PlatformOrderStore: ObservableObject {
         defaults.set(replacementOptOut.map(\.rawValue), forKey: Self.replacementOptOutKey)
     }
 
-    private static func readOrder(defaults: UserDefaults = .standard) -> [MusicProvider] {
+    private nonisolated static func readOrder(defaults: UserDefaults = .standard) -> [MusicProvider] {
         let stored = (defaults.array(forKey: orderKey) as? [String] ?? []).compactMap(MusicProvider.init(rawValue:))
         var seen = Set<MusicProvider>()
         var order = stored.filter { seen.insert($0).inserted }
@@ -107,7 +107,7 @@ final class PlatformOrderStore: ObservableObject {
         return order
     }
 
-    private static func readOptOut(defaults: UserDefaults = .standard) -> Set<MusicProvider> {
+    private nonisolated static func readOptOut(defaults: UserDefaults = .standard) -> Set<MusicProvider> {
         Set((defaults.array(forKey: replacementOptOutKey) as? [String] ?? []).compactMap(MusicProvider.init(rawValue:)))
     }
 }
