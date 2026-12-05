@@ -238,7 +238,19 @@
 		E29641660DA19D394A04E2CE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRequestError.swift; sourceTree = "<group>"; };
 		BB0EA312C8F1CAC8E795B098 = {isa = PBXBuildFile; fileRef = E29641660DA19D394A04E2CE; };
 		AB31B358D6E9337CA99356E9 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI.swift; sourceTree = "<group>"; };
+		1E6BAD264E43C0A73297EEB2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+Search.swift; sourceTree = "<group>"; };
+		BBF81013D0771803D1CC109C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+Requests.swift; sourceTree = "<group>"; };
+		A5EDBD84011156846ABF2BFE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+Playback.swift; sourceTree = "<group>"; };
+		38F17406CDF8155E8FAA97C3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+LibraryWrites.swift; sourceTree = "<group>"; };
+		C12C6D589CFC1C63FE4C1984 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+Discovery.swift; sourceTree = "<group>"; };
+		59891C72C27412ACC02A5CA1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAPI+Collections.swift; sourceTree = "<group>"; };
 		11E281DC60853B3F37E2B88A = {isa = PBXBuildFile; fileRef = AB31B358D6E9337CA99356E9; };
+		7E88CC966C65C1FCF6441FF9 = {isa = PBXBuildFile; fileRef = 1E6BAD264E43C0A73297EEB2; };
+		E900E6A739A6EF04145D5975 = {isa = PBXBuildFile; fileRef = BBF81013D0771803D1CC109C; };
+		83DB938650F09E25018C0B4D = {isa = PBXBuildFile; fileRef = A5EDBD84011156846ABF2BFE; };
+		C6599B4302945E82CF35B4B9 = {isa = PBXBuildFile; fileRef = 38F17406CDF8155E8FAA97C3; };
+		49EEF41C2EBA1B3A42637B84 = {isa = PBXBuildFile; fileRef = C12C6D589CFC1C63FE4C1984; };
+		E158F3270DD8F6CBCE7536A5 = {isa = PBXBuildFile; fileRef = 59891C72C27412ACC02A5CA1; };
 		EE4BB5B292956CAE0EC39DE9 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicAuth.swift; sourceTree = "<group>"; };
 		6E386F92B3550AE7D3043C9E = {isa = PBXBuildFile; fileRef = EE4BB5B292956CAE0EC39DE9; };
 		13F68EA8D22160BDB9C2D1D0 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQMusicCollectionTransport.swift; sourceTree = "<group>"; };
@@ -681,6 +693,12 @@
 				8D46EF397438D910C840EE14,
 				E29641660DA19D394A04E2CE,
 				AB31B358D6E9337CA99356E9,
+				1E6BAD264E43C0A73297EEB2,
+				BBF81013D0771803D1CC109C,
+				A5EDBD84011156846ABF2BFE,
+				38F17406CDF8155E8FAA97C3,
+				C12C6D589CFC1C63FE4C1984,
+				59891C72C27412ACC02A5CA1,
 				EE4BB5B292956CAE0EC39DE9,
 				13F68EA8D22160BDB9C2D1D0,
 				C580E4C73C1587E0D281D436,
@@ -1211,7 +1229,25 @@
 		1BCCA6E202F933BAA813DB36 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAuth.swift; sourceTree = "<group>"; };
 		3E52453137A343DEC39C8867 = {isa = PBXBuildFile; fileRef = 1BCCA6E202F933BAA813DB36; };
 		3F84534F5BD8D3F4538A033A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI.swift; sourceTree = "<group>"; };
+		7DC1BF8DEFB56FB407E617A0 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Search.swift; sourceTree = "<group>"; };
+		98C85360FE67A00A6CCA2707 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Requests.swift; sourceTree = "<group>"; };
+		9A794DCE2289C33E03F971F5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Playlists.swift; sourceTree = "<group>"; };
+		46C5F54F4FC968E98C6A07E8 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Playback.swift; sourceTree = "<group>"; };
+		2765E45C13A02998524577D6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Parsing.swift; sourceTree = "<group>"; };
+		79FC1D8AC1D95424897BFF29 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Login.swift; sourceTree = "<group>"; };
+		358F3E13863D01D1FE8986FC = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Library.swift; sourceTree = "<group>"; };
+		63D5BA0E9770EDAB1D47087E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Discovery.swift; sourceTree = "<group>"; };
+		33CDBE239873EE6AD61A5745 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KugouMusicAPI+Crypto.swift; sourceTree = "<group>"; };
 		4D237AD9B08BB639B9361404 = {isa = PBXBuildFile; fileRef = 3F84534F5BD8D3F4538A033A; };
+		41F67D12B06D3D0F41E0D754 = {isa = PBXBuildFile; fileRef = 7DC1BF8DEFB56FB407E617A0; };
+		6D9280F942BEFE7F7AA24D18 = {isa = PBXBuildFile; fileRef = 98C85360FE67A00A6CCA2707; };
+		7147ABDFC2C102031042929C = {isa = PBXBuildFile; fileRef = 9A794DCE2289C33E03F971F5; };
+		6C430C2AEB11E179AF99C5F7 = {isa = PBXBuildFile; fileRef = 46C5F54F4FC968E98C6A07E8; };
+		E4BDE7F3EC2A90E77447CC5D = {isa = PBXBuildFile; fileRef = 2765E45C13A02998524577D6; };
+		4AEDA9D14DBC3DD56B55BDD6 = {isa = PBXBuildFile; fileRef = 79FC1D8AC1D95424897BFF29; };
+		766E9B76FF258CE3CC7CA86A = {isa = PBXBuildFile; fileRef = 358F3E13863D01D1FE8986FC; };
+		AF3D8B156A12BD2F67ADCBA2 = {isa = PBXBuildFile; fileRef = 63D5BA0E9770EDAB1D47087E; };
+		E65D25723204437DD78C202A = {isa = PBXBuildFile; fileRef = 33CDBE239873EE6AD61A5745; };
 		F2BD13528D79614F8F415C2F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QishuiMusicAPI.swift; sourceTree = "<group>"; };
 		EE68DE9A5F6EB853C3AE22E5 = {isa = PBXBuildFile; fileRef = F2BD13528D79614F8F415C2F; };
 		44DB0F1962781B12E299E0CD = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QishuiPassportSession.swift; sourceTree = "<group>"; };
@@ -1237,6 +1273,15 @@
 			children = (
 				1BCCA6E202F933BAA813DB36,
 				3F84534F5BD8D3F4538A033A,
+				7DC1BF8DEFB56FB407E617A0,
+				98C85360FE67A00A6CCA2707,
+				9A794DCE2289C33E03F971F5,
+				46C5F54F4FC968E98C6A07E8,
+				2765E45C13A02998524577D6,
+				79FC1D8AC1D95424897BFF29,
+				358F3E13863D01D1FE8986FC,
+				63D5BA0E9770EDAB1D47087E,
+				33CDBE239873EE6AD61A5745,
 				5D3385B419FE39813CFA4C0E,
 				220AF0F81366AF4C015CC62E,
 			);
@@ -1365,6 +1410,12 @@
 				4445CEF81A4A719401A8A8D9,
 				BB0EA312C8F1CAC8E795B098,
 				11E281DC60853B3F37E2B88A,
+				7E88CC966C65C1FCF6441FF9,
+				E900E6A739A6EF04145D5975,
+				83DB938650F09E25018C0B4D,
+				C6599B4302945E82CF35B4B9,
+				49EEF41C2EBA1B3A42637B84,
+				E158F3270DD8F6CBCE7536A5,
 				6E386F92B3550AE7D3043C9E,
 				4BA7DC93B9D6135FE0482AE1,
 				9DBBF59F4139FDE412A8D921,
@@ -1533,6 +1584,15 @@
 				82569A360CA7CF81993C4E79,
 				3E52453137A343DEC39C8867,
 				4D237AD9B08BB639B9361404,
+				41F67D12B06D3D0F41E0D754,
+				6D9280F942BEFE7F7AA24D18,
+				7147ABDFC2C102031042929C,
+				6C430C2AEB11E179AF99C5F7,
+				E4BDE7F3EC2A90E77447CC5D,
+				4AEDA9D14DBC3DD56B55BDD6,
+				766E9B76FF258CE3CC7CA86A,
+				AF3D8B156A12BD2F67ADCBA2,
+				E65D25723204437DD78C202A,
 				EE68DE9A5F6EB853C3AE22E5,
 				AC97A4119F910EEE4E3AD835,
 				90FDE0C9F776DD8573CE2683,
