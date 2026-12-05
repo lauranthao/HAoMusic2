@@ -99,9 +99,16 @@ struct SettingsView: View {
             }
             .background(SettingsWindowToolbar(onClose: { navigationPath.removeAll() }))
             .overlay(alignment: .top) { SettingsToastOverlay() }
+            // F2: the presenter (which owns the login sheets) sits on the
+            // NavigationStack, not on the Form, so a background/foreground
+            // cycle cannot rebuild the sheet's host out from under it.
+            .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
         #else
         // Navigation lives in `SettingsSheet`, which observes no settings.
-        settingsForm
+        // F2: same rule as macOS — the presenter sits on a plain VStack
+        // around the Form, never on the Form itself.
+        VStack { settingsForm }
+            .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
         #endif
     }
 
@@ -333,7 +340,6 @@ struct SettingsView: View {
             )
         }
         .formStyle(.grouped)
-        .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
         #if os(macOS)
         .navigationDestination(for: SettingsPage.self) { page in

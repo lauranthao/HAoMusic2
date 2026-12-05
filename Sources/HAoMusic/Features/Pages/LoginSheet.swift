@@ -40,40 +40,39 @@ struct LoginSheet: View {
     @State private var syncedLoggingIn = false
     @State private var isPresented = false
 
+    /// Reported to the unified login switcher (I2): while a login attempt
+    /// is in flight the switcher holds still and the sheet cannot close.
+    /// `onDone` runs instead of dismissing when the sheet is embedded in
+    /// the unified switcher; nil dismisses directly (standalone use).
+    @Binding var isBusy: Bool
+    var onDone: (() -> Void)? = nil
+
+    init(isBusy: Binding<Bool> = .constant(false), onDone: (() -> Void)? = nil) {
+        _isBusy = isBusy
+        self.onDone = onDone
+    }
+
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var toasts: ToastCenter
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
 
-    /// One sheet width rule, shared with PlatformLoginSheet: 320 compact,
-    /// 480 regular width (iPad/Mac split), 400 on macOS.
-    var sheetWidth: CGFloat {
-        #if os(iOS)
-        horizontalSizeClass == .regular ? 480 : 320
-        #else
-        400
-        #endif
+    /// A login attempt is in flight (QR success is saving via bootstrap):
+    /// the unified switcher holds still while this is true.
+    private var isLoginBusy: Bool {
+        phase == .success || smsLoggingIn || syncedLoggingIn || cookieAttempt != nil
     }
 
     var body: some View {
         VStack(spacing: Theme.Spacing.section) {
-            VStack(spacing: Theme.Spacing.small) {
-                Text("登录账号")
-                    .font(.title3.weight(.semibold))
-                Picker("", selection: $mode) {
-                    ForEach(Mode.allCases) { mode in
-                        Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                    }
+            Picker("", selection: $mode) {
+                ForEach(Mode.allCases) { mode in
+                    Text(LocalizedStringKey(mode.rawValue)).tag(mode)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(smsLoggingIn || syncedLoggingIn)
-                .padding(.top, Theme.Spacing.small)
             }
-            .padding(.top, Theme.Layout.contentInset)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(smsLoggingIn || syncedLoggingIn)
+            .padding(.top, Theme.Spacing.small)
             .padding(.horizontal, Theme.Layout.contentInset)
 
             switch mode {
@@ -91,26 +90,11 @@ struct LoginSheet: View {
                 pollTask?.cancel()
             }, onFinished: { signedIn in
                 syncedLoggingIn = false
-                if signedIn { dismiss() }
+                if signedIn { if let onDone { onDone() } else { dismiss() } }
                 else if mode == .qr, !account.isLoggedIn { startLogin(reusingKey: true) }
             })
             .disabled(smsLoggingIn || cookieAttempt != nil)
             .padding(.horizontal, Theme.Layout.contentInset)
-
-            Button("取消") {
-                isPresented = false
-                cancelCookieLogin()
-                pollTask?.cancel()
-                dismiss()
-            }
-            .buttonStyle(.plain)
-            .font(Theme.Typography.caption)
-            .foregroundStyle(.secondary)
-            .padding(.bottom, Theme.Spacing.section)
-        }
-        .frame(width: sheetWidth)
-        .overlay(alignment: .top) {
-            if let toast = toasts.current { ToastView(toast: toast).padding(.top, Theme.Spacing.control) }
         }
         .onAppear {
             isPresented = true
@@ -122,13 +106,22 @@ struct LoginSheet: View {
             pollTask?.cancel()
             cooldownTask?.cancel()
         }
-        // Coming back from the official app (single-device flow): if polling
-        // died while we were in the background, pick it up again.
+        .onChange(of: isLoginBusy) { isBusy = $0 }
+        #if os(iOS)
+        // Resume on notifications, not scenePhase: iPadOS 16 does not keep
+        // scenePhase current inside presented hosts (F2 lifecycle).
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            guard mode == .qr else { return }
+            if case .failed = phase { startLogin(reusingKey: true) }
+            else if pollTask == nil || pollTask?.isCancelled == true { startLogin(reusingKey: true) }
+        }
+        #else
         .onChange(of: scenePhase) { _ in
             guard scenePhase == .active, mode == .qr else { return }
             if case .failed = phase { startLogin(reusingKey: true) }
             else if pollTask == nil || pollTask?.isCancelled == true { startLogin(reusingKey: true) }
         }
+        #endif
         .onChange(of: mode) { _ in
             cancelCookieLogin()
             pollTask?.cancel()
@@ -300,7 +293,7 @@ struct LoginSheet: View {
                         await account.bootstrap()
                         try Task.checkCancellation()
                         ToastCenter.shared.show(String(localized: "欢迎回来，\(account.profile?.nickname ?? "")"))
-                        dismiss()
+                        if let onDone { onDone() } else { dismiss() }
                         return
                     default:
                         break
@@ -432,7 +425,7 @@ struct LoginSheet: View {
                 pollTask?.cancel()
                 await account.bootstrap()
                 ToastCenter.shared.show(String(localized: "欢迎回来，\(account.profile?.nickname ?? "")"))
-                dismiss()
+                if let onDone { onDone() } else { dismiss() }
             } catch {
                 smsMessage = error.localizedDescription
             }
@@ -518,7 +511,7 @@ struct LoginSheet: View {
                 guard isPresented, mode == .cookie, cookieAttempt == attempt else { return }
                 cookieHeader = ""
                 ToastCenter.shared.show(String(localized: "欢迎回来，\(account.profile?.nickname ?? "")"))
-                dismiss()
+                if let onDone { onDone() } else { dismiss() }
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled, cookieAttempt == attempt else { return }

@@ -54,13 +54,14 @@ extension KugouMusicAPI {
         )
         try Task.checkCancellation()
         let json = response.json
-        let status = Self.deepInt(json, names: ["status"])
+        // The QR state is data.status; the top-level status only says the
+        // request went through (Phase 8, F2).
+        let payload = json["data"] as? [String: Any]
+        let status = payload?["status"].map { Self.int($0) }
         let token = Self.deepString(json, names: ["token", "user_token", "access_token", "key"])
         let userId = Self.deepString(json, names: ["userid", "user_id", "uid", "kugooid", "kugouid"]).filter(\.isNumber)
         guard !token.isEmpty, !userId.isEmpty else {
-            if status == 2 { return .scanned }
-            if status == 3 { return .expired }
-            return .waiting
+            return Self.qrPollState(dataStatus: status)
         }
         let nick = Self.deepString(json, names: ["nickname", "nick", "username", "user_name", "uname"])
         let avatar = Self.deepString(json, names: ["avatar", "pic", "img", "headpic", "user_pic", "userpic"])
@@ -73,6 +74,20 @@ extension KugouMusicAPI {
         credentials["avatar"] = avatar
         credentials["vipType"] = "\(vip)"
         return .success(credentials)
+    }
+
+    /// Pure `data.status` → QR state mapping (no network, so tests can
+    /// drive it): 0 expired, 2/3/4 scanned and awaiting confirmation.
+    /// 3 is the in-between state right after confirming on the phone, not
+    /// an expiry; treating it as expired dropped logins confirmed in the
+    /// official app on the same device. A missing `data.status` reads as
+    /// waiting, never expired.
+    static func qrPollState(dataStatus: Int?) -> QRState {
+        switch dataStatus {
+        case 0: return .expired
+        case 2, 3, 4: return .scanned
+        default: return .waiting
+        }
     }
 
     // MARK: - 登录有效性与会员

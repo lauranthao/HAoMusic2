@@ -13,7 +13,7 @@ struct AlbumDetailView: View {
     /// The platform this page shows (Phase 4, N7). Nil = the current
     /// platform. Set when the page was switched to another platform
     /// in place (its id is that platform's album id).
-    let pageProvider: MusicProvider? = nil
+    var pageProvider: MusicProvider? = nil
 
     /// The platform whose data this page loads: the page provider
     /// when set, the current account's platform otherwise.

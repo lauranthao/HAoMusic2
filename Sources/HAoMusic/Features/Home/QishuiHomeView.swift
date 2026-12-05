@@ -78,7 +78,7 @@ struct QishuiHomeView: View {
             await loadScenes()
         }
         .sheet(isPresented: $showingLogin) {
-            PlatformLoginSheet(provider: .qishui)
+            UnifiedLoginSheet(initialProvider: .qishui)
         }
     }
 

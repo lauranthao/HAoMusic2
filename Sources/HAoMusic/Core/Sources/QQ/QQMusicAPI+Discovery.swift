@@ -358,11 +358,21 @@ extension QQMusicAPI {
 
     func loginProfileHeader() async throws -> (name: String, avatar: String?) {
         let credential = try collectionCredential()
+        return try await loginProfileHeader(credential: credential)
+    }
+
+    /// The same profile header for any saved account's credentials, not
+    /// just the active session's (F1: add-time avatar + list-open
+    /// backfill). No renewal — an expired key throws and the caller keeps
+    /// the stored nickname/avatar. Calls the transport directly with the
+    /// given credential instead of `collectionOperation`, which only
+    /// serves the current session's credential.
+    func loginProfileHeader(credential: QQMusicCollectionCredential) async throws -> (name: String, avatar: String?) {
         var lastError: Error = ProviderRequestError.decoding("QQ Music profile header")
         for uin in [credential.encryptedID, credential.id] where !uin.isEmpty {
             do {
-                let data = try await collectionOperation("music.UnifiedHomepage.UnifiedHomepageSrv", "GetHomepageHeader",
-                    ["uin": uin, "IsQueryTabDetail": 0], credential: credential)
+                let data = try await collections.call("music.UnifiedHomepage.UnifiedHomepageSrv", "GetHomepageHeader",
+                    ["uin": uin, "IsQueryTabDetail": 0], credential: credential) { true }
                 let base = (data["Info"] as? [String: Any])?["BaseInfo"] as? [String: Any]
                 let name = Self.text(base?["Name"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { continue }

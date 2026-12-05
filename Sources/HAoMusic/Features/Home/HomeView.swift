@@ -147,7 +147,7 @@ struct HomeView: View {
                 Task { await model.loadRecents() }
             }
             .sheet(isPresented: $showingLogin) {
-                PlatformLoginSheet(provider: account.provider)
+                UnifiedLoginSheet(initialProvider: account.provider)
             }
         }
     }

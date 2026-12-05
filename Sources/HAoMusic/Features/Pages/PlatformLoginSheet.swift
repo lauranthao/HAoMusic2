@@ -8,6 +8,20 @@ struct PlatformLoginSheet: View {
     let provider: MusicProvider
     /// Adds the scanned account to the list instead of switching to it.
     var addsAccount = false
+    /// Reported to the unified login switcher (I2): while a save is in
+    /// flight the switcher holds still and the sheet cannot close.
+    /// `onDone` runs instead of dismissing when the sheet is embedded in
+    /// the unified switcher; nil dismisses directly (standalone use).
+    @Binding var isBusy: Bool
+    var onDone: (() -> Void)? = nil
+
+    init(provider: MusicProvider, addsAccount: Bool = false, isBusy: Binding<Bool> = .constant(false), onDone: (() -> Void)? = nil) {
+        self.provider = provider
+        self.addsAccount = addsAccount
+        _isBusy = isBusy
+        self.onDone = onDone
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var image: PlatformImage?
     @State private var qqChannel = QQMusicLoginChannel.qq
@@ -22,24 +36,10 @@ struct PlatformLoginSheet: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @State private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
-
-    /// One sheet width rule, shared with LoginSheet: 320 compact,
-    /// 480 regular width, 400 on macOS.
-    var sheetWidth: CGFloat {
-        #if os(iOS)
-        horizontalSizeClass == .regular ? 480 : 320
-        #else
-        400
-        #endif
-    }
 
     var body: some View {
         VStack(spacing: Theme.Spacing.section) {
-            Text(addsAccount ? "添加\(provider.name)账号" : "登录\(provider.name)")
-                .font(.title3.weight(.semibold))
-                .padding(.top, Theme.Layout.contentInset)
             if provider == .qq {
                 Picker("扫码方式", selection: $qqChannel) {
                     ForEach(QQMusicLoginChannel.allCases) { Text($0.name).tag($0) }
@@ -69,12 +69,9 @@ struct PlatformLoginSheet: View {
                 .buttonStyle(.pressable)
                 .padding(.horizontal, Theme.Layout.contentInset)
                 .disabled(isSaving)
-            Button("取消") { dismiss() }
-                .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(.secondary)
-                .padding(.bottom, Theme.Spacing.section).disabled(isSaving)
         }
-        .frame(width: sheetWidth)
         .interactiveDismissDisabled(isSaving)
+        .onChange(of: isSaving) { isBusy = $0 }
         .task(id: refresh) { await login() }
         .onDisappear {
             if provider == .qishui { qishuiAuth.cancelLogin() }
@@ -83,12 +80,21 @@ struct PlatformLoginSheet: View {
             endBackgroundTask()
             #endif
         }
+        #if os(iOS)
+        // Resume on notifications, not scenePhase: iPadOS 16 does not keep
+        // scenePhase current inside presented hosts (F2 lifecycle).
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            updateBackgroundTask(for: .background)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            updateBackgroundTask(for: .active)
+            resumeIfNeeded()
+        }
+        #else
         .onChange(of: scenePhase) { phase in
-            #if os(iOS)
-            updateBackgroundTask(for: phase)
-            #endif
             if phase == .active { resumeIfNeeded() }
         }
+        #endif
         .sheet(isPresented: Binding(get: { qishuiAuth.verificationWebView != nil }, set: { if !$0 { qishuiAuth.cancelVerification() } })) {
             if let web = qishuiAuth.verificationWebView {
                 QishuiSecurityVerificationView(webView: web, onCancel: { qishuiAuth.cancelVerification() })
@@ -351,7 +357,9 @@ struct PlatformLoginSheet: View {
             } else {
                 try await MusicAccountManager.shared.saveAndActivate(provider: provider, credentials: credentials, nickname: nickname)
             }
-            dismiss()
+            // Success: hand control to the unified switcher when embedded;
+            // standalone sheets dismiss directly.
+            if let onDone { onDone() } else { dismiss() }
         } catch { status = error.localizedDescription }
     }
 

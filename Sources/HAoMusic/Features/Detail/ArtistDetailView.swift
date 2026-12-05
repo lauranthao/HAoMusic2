@@ -13,7 +13,7 @@ struct ArtistDetailView: View {
     /// The platform this page shows (Phase 4, N7). Nil = the current
     /// platform. Set when the page was switched to another platform
     /// in place (its id is that platform's artist id).
-    let pageProvider: MusicProvider? = nil
+    var pageProvider: MusicProvider? = nil
 
     /// The platform whose data this page loads: the page provider
     /// when set, the current account's platform otherwise.
@@ -413,7 +413,7 @@ struct ArtistSectionView: View {
     /// the current platform. Passed down from the artist page that
     /// opened this section, so a switched-platform page's sections
     /// load and link on the same platform instead of the current one.
-    let pageProvider: MusicProvider? = nil
+    var pageProvider: MusicProvider? = nil
 
     /// The platform whose data this section loads: the page provider
     /// when set, the current account's platform otherwise — the same
@@ -560,7 +560,7 @@ private struct SimilarArtistCell: View {
     /// The platform the artist link opens on (Phase 6 build #9 fix):
     /// nil = the current platform. Passed down from the page or
     /// section that shows this cell.
-    let pageProvider: MusicProvider? = nil
+    var pageProvider: MusicProvider? = nil
 
     var body: some View {
         NavigationLink(value: Destination.artist(artist.id, pageProvider)) {

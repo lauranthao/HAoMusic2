@@ -112,6 +112,9 @@ struct MusicAccountsSection: View {
             do { try manager.rememberCurrent() } catch { presentation.errorMessage = error.localizedDescription }
             await manager.refreshMemberships()
         }
+        // F1: fill in real QQ nicknames/avatars for saved accounts that
+        // still show the placeholder (runs when the list opens).
+        .task { await manager.backfillMissingQQProfiles() }
     }
 
     /// The card is two tap targets, not one: the top half switches the
@@ -390,16 +393,14 @@ struct MusicAccountsPresenter: ViewModifier {
     }
 }
 
-/// Dispatches the login sheet by provider. Named differently from HAo's
-/// existing NetEase `LoginSheet`: NetEase keeps it, other platforms use
-/// `PlatformLoginSheet`. Adding a NetEase account reuses the NetEase sheet
-/// (it always switches to the scanned account).
+/// Dispatches the login sheet by provider: one unified sheet for all
+/// five providers, opening on the requested one (I2). NetEase still
+/// switches to the scanned account (single session by design).
 struct AccountLoginSheet: View {
     let provider: MusicProvider
     var addsAccount = false
 
     var body: some View {
-        if provider == .netease { LoginSheet() }
-        else { PlatformLoginSheet(provider: provider, addsAccount: addsAccount) }
+        UnifiedLoginSheet(initialProvider: provider, addsAccount: addsAccount)
     }
 }

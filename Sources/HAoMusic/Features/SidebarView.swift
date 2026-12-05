@@ -249,8 +249,14 @@ private struct AccountChip: View {
     let avatarImage: PlatformImage?
 
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var manager = MusicAccountManager.shared
+    @ObservedObject private var mode = AggregateMode.shared
     @State private var showPopover = false
+    @State private var showAddLogin = false
     @State private var isHovering = false
+
+    /// Switchable accounts (one row per signed-in provider).
+    private var entries: [LibraryAccountEntry] { LibraryAccountEntry.entries() }
 
     var body: some View {
         Button {
@@ -262,6 +268,10 @@ private struct AccountChip: View {
                     Text(profile.nickname)
                         .font(Theme.Typography.caption.weight(.medium))
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(Theme.Typography.badge)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if profile.vipType > 0 {
                         Text("黑胶 VIP")
@@ -287,8 +297,15 @@ private struct AccountChip: View {
             withAnimation(AppAnimation.quick) { isHovering = hovering }
         }
         .popover(isPresented: $showPopover, arrowEdge: .top) {
-            accountCard
+            accountSwitcher
         }
+    }
+
+    /// Provider name, plus the account count when more than one account
+    /// can be switched to.
+    private var subtitle: String {
+        let count = entries.count
+        return count > 1 ? "\(account.provider.name) · \(count) 个账号" : account.provider.name
     }
 
     @ViewBuilder
@@ -305,47 +322,99 @@ private struct AccountChip: View {
         }
     }
 
-    private var accountCard: some View {
-        VStack(spacing: Theme.Spacing.control) {
-            avatar(diameter: 56)
-                .shadow(color: Theme.Shadow.card.color, radius: Theme.Shadow.card.radius, x: Theme.Shadow.card.x, y: Theme.Shadow.card.y)
-            VStack(spacing: Theme.Spacing.micro) {
-                HStack(spacing: Theme.Spacing.small) {
-                    Text(profile.nickname)
-                        .font(.system(size: 14, weight: .semibold))
-                    if profile.vipType > 0 {
-                        VIPBadge()
-                    }
-                }
-                if let signature = profile.signature, !signature.isEmpty {
-                    Text(signature)
-                        .font(Theme.Typography.badge)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
+    /// I8: the popover is an account switcher, styled like the settings
+    /// account cards — 40pt avatar, platform + nickname, membership
+    /// subtitle, validity dot, current checkmark. Tapping a row switches
+    /// to that account; the bottom row adds an account or logs out.
+    private var accountSwitcher: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                if let item = mode.account(of: entry.provider) {
+                    accountRow(entry: entry, item: item)
                 }
             }
             Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5)
-            Button {
-                Task {
-                    do {
-                        try await account.logout()
-                        showPopover = false
-                    } catch { ToastCenter.shared.show(error.localizedDescription) }
+            HStack(spacing: Theme.Spacing.small) {
+                Button { showAddLogin = true } label: {
+                    Label("添加账号", systemImage: "plus.circle")
+                        .font(Theme.Typography.caption.weight(.medium))
                 }
-            } label: {
-                Text("退出登录")
-                    .font(Theme.Typography.caption.weight(.medium))
-                    .foregroundStyle(Theme.accentText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Theme.Spacing.small)
-                    .background(Theme.accent.opacity(0.1), in: Capsule())
-                    .contentShape(Capsule())
+                .buttonStyle(.plain)
+                Spacer()
+                Button(role: .destructive) {
+                    Task {
+                        do {
+                            try await account.logout()
+                            showPopover = false
+                        } catch { ToastCenter.shared.show(error.localizedDescription) }
+                    }
+                } label: {
+                    Text("退出登录")
+                        .font(Theme.Typography.caption.weight(.medium))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.pressable)
+            .padding(.horizontal, Theme.Spacing.component)
+            .padding(.vertical, Theme.Spacing.small)
         }
-        .padding(Theme.Spacing.component)
-        .frame(width: 220)
+        .frame(width: 280)
+        .padding(.vertical, Theme.Spacing.small)
+        .sheet(isPresented: $showAddLogin) {
+            UnifiedLoginSheet(initialProvider: account.provider, addsAccount: true, onDone: {
+                showAddLogin = false
+                showPopover = false
+            })
+        }
+    }
+
+    private func accountRow(entry: LibraryAccountEntry, item: MusicAccount) -> some View {
+        let isCurrent = manager.currentID == item.id
+        return Button {
+            guard !isCurrent else { return }
+            Task {
+                do {
+                    try await manager.select(item)
+                    showPopover = false
+                } catch { ToastCenter.shared.show(error.localizedDescription) }
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.small) {
+                CachedAsyncImage(url: entry.avatarURL) {
+                    ZStack {
+                        Circle().fill(.quaternary.opacity(0.5))
+                        Text(String(entry.nickname.prefix(1)))
+                            .font(Theme.Typography.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 40, height: 40)
+                .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.nickname)
+                        .font(Theme.Typography.secondary.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(entry.provider.name) · \(manager.membershipTitle(for: item))")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                AccountValidityBadge(status: manager.validity(for: item))
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            .padding(.horizontal, Theme.Spacing.component)
+            .padding(.vertical, Theme.Spacing.small)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isCurrent ? [.isSelected] : [.isButton])
+        .accessibilityHint(isCurrent ? "使用中" : "轻点切换到此账号")
     }
 }
 

@@ -55,6 +55,9 @@ struct IOSLibraryView: View {
         return [liked] + account.createdPlaylists.filter { $0.id != liked.id }
     }
 
+    /// Signed-in accounts for the I3 header (empty when no account exists).
+    private var accountEntries: [LibraryAccountEntry] { LibraryAccountEntry.entries() }
+
     var body: some View {
         ScrollView {
             // One spacing rule, like home / Explore (W4): 28pt between
@@ -93,9 +96,23 @@ struct IOSLibraryView: View {
                 .padding(.horizontal, Theme.Layout.contentInset)
                 .padding(.top, Theme.Layout.pageTopPadding)
 
-                if let profile = account.profile {
-                    profileCard(profile: profile)
-                        .padding(.horizontal, Theme.Layout.contentInset)
+                // I3: the account header replaces the old single-account
+                // profile card whenever any account is saved (the header
+                // itself shows the current one); the login card stays
+                // when no account exists at all.
+                if !accountEntries.isEmpty {
+                    LibraryAccountHeader(
+                        entries: accountEntries,
+                        onSelectProvider: { provider in
+                            Task { try? await MusicAccountManager.shared.selectProvider(provider) }
+                        },
+                        onOpenCloud: { openDestination(.cloud) },
+                        onOpenRecents: { openDestination(.recents) },
+                        onOpenDownloads: { openDestination(.downloaded) },
+                        onOpenSettings: { presentSettingsSheet() },
+                        onLogout: { logout() }
+                    )
+                    .padding(.horizontal, Theme.Layout.contentInset)
                 } else {
                     loginCard
                         .padding(.horizontal, Theme.Layout.contentInset)
@@ -362,57 +379,6 @@ struct IOSLibraryView: View {
         }
     }
 
-    private func profileCard(profile: UserProfile) -> some View {
-        HStack(spacing: Theme.Spacing.component) {
-            Button { presentSettingsSheet() } label: {
-                HStack(spacing: Theme.Spacing.component) {
-                    if let avatarURL = profile.avatarUrl {
-                        CachedAsyncImage(url: avatarURL.resizedImageURL(256))
-                            .frame(width: 72, height: 72)
-                            .clipShape(Circle())
-                    } else {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(.system(size: 72))
-                            .foregroundStyle(.tertiary)
-                    }
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Text(profile.nickname)
-                            .font(Theme.Typography.detailTitle)
-                            .lineLimit(1)
-                        Text("\(account.provider.name) · \(account.userPlaylists.count) 个歌单")
-                            .font(Theme.Typography.secondary)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Menu {
-                Button { presentSettingsSheet() } label: {
-                    Label("账号管理", systemImage: "person.crop.circle")
-                }
-                if account.isLoggedIn {
-                    Button(role: .destructive) { logout() } label: {
-                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("更多操作")
-        }
-        .padding(Theme.Spacing.component)
-        .compatGlass(in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
-    }
-
     private var loginCard: some View {
         HStack(spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
@@ -491,12 +457,11 @@ struct IOSLibraryView: View {
             // The grid mixed filled and outline symbols (download / cloud /
             // clock were `.fill`), which read as two different icon sets at
             // 26pt on the same row (review 2026-12-05).
+            // I3: 云盘 / 最近播放 / 我的下载 moved into the account header
+            // shortcuts above, so they are not duplicated here.
             quickCell(icon: "music.note", title: "本地音乐") { openDestination(.localMusic) }
-            quickCell(icon: "arrow.down.circle", title: "我的下载") { openDestination(.downloaded) }
-            quickCell(icon: "icloud", title: "云盘") { openDestination(.cloud) }
             quickCell(icon: "calendar", title: "每日推荐") { openDestination(.daily) }
             quickCell(icon: "star", title: "我的收藏") { openDestination(.collections(.albums)) }
-            quickCell(icon: "clock", title: "最近播放") { openDestination(.recents) }
         }
     }
 

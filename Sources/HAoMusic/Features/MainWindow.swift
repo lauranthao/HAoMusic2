@@ -270,7 +270,7 @@ struct MainWindow: View {
             #endif
         }
         .sheet(isPresented: $showLogin) {
-            LoginSheet()
+            UnifiedLoginSheet(initialProvider: .netease)
         }
         .overlay {
             // The page is put away while the window is off screen

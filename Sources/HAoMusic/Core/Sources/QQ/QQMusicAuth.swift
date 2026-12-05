@@ -277,6 +277,24 @@ final class QQMusicAuth: ObservableObject {
         case error(String)
     }
 
+    /// The QQ login page request that hands out `pt_login_sig` (kept in
+    /// `cookies` by `collectCookies`). Built from HAo's own values only:
+    /// appid/daid/pt_3rd_aid already used by HAo's ptqrshow/poll, s_url is
+    /// the same login_jump target the poll sends as u1. No presentation
+    /// parameters — this request only collects a cookie, it shows nothing.
+    static func xloginRequest() -> URLRequest {
+        var comps = URLComponents(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin")!
+        comps.queryItems = [
+            URLQueryItem(name: "appid", value: "716027609"),
+            URLQueryItem(name: "daid", value: "383"),
+            URLQueryItem(name: "pt_3rd_aid", value: "100497308"),
+            URLQueryItem(name: "s_url", value: "https://graph.qq.com/oauth2.0/login_jump"),
+        ]
+        var request = URLRequest(url: comps.url!)
+        request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
     /// 获取二维码图片（PNG），并保存 qrsig 供轮询使用
     func fetchQRCode() async throws -> Data {
         qrsig = ""
@@ -284,6 +302,17 @@ final class QQMusicAuth: ObservableObject {
         handshakeCookies = []
         qrGeneration = UUID()
         let generation = qrGeneration
+        // The login page hands out pt_login_sig, which ptqrlogin must echo
+        // back as login_sig; without it QQ can report a code scanned and
+        // confirmed on the same device as expired or never confirmed
+        // (Phase 8, F2). The xlogin request is best-effort: if it fails,
+        // the QR still loads and polling falls back to the old behaviour.
+        // URL built from HAo's own values only (appid/daid/pt_3rd_aid/s_url
+        // already used by HAo's ptqrshow/poll) — no copied parameter set.
+        if let (_, response) = try? await session.data(for: Self.xloginRequest()) {
+            try checkQR(generation)
+            collectCookies(from: response)
+        }
         var comps = URLComponents(string: "https://ssl.ptlogin2.qq.com/ptqrshow")!
         comps.queryItems = [
             URLQueryItem(name: "appid", value: "716027609"),
@@ -326,7 +355,7 @@ final class QQMusicAuth: ObservableObject {
             URLQueryItem(name: "action", value: "0-0-\(Int(Date().timeIntervalSince1970 * 1000))"),
             URLQueryItem(name: "js_ver", value: "22080914"),
             URLQueryItem(name: "js_type", value: "1"),
-            URLQueryItem(name: "login_sig", value: ""),
+            URLQueryItem(name: "login_sig", value: cookies["pt_login_sig"] ?? ""),
             URLQueryItem(name: "pt_uistyle", value: "40"),
             URLQueryItem(name: "aid", value: "716027609"),
             URLQueryItem(name: "daid", value: "383"),
@@ -336,7 +365,9 @@ final class QQMusicAuth: ObservableObject {
         var request = URLRequest(url: comps.url!)
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
-        request.setValue("qrsig=\(qrsig)", forHTTPHeaderField: "Cookie")
+        var pollCookie = "qrsig=\(qrsig)"
+        if let sig = cookies["pt_login_sig"], !sig.isEmpty { pollCookie += "; pt_login_sig=\(sig)" }
+        request.setValue(pollCookie, forHTTPHeaderField: "Cookie")
         let (data, response) = try await session.data(for: request)
         try checkQR(generation)
         collectCookies(from: response)

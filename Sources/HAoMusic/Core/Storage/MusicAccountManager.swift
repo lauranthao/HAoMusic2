@@ -449,12 +449,24 @@ final class MusicAccountManager: ObservableObject {
             let candidate = QQMusicAuth(persistsSession: false)
             candidate.importCookies(credentials, nickname: nickname)
             userID = candidate.uin
+            // F1: read the real nickname/avatar for the new account now,
+            // with its own credentials — the shared auth holds the active
+            // session's cookies, which may belong to another account.
+            // A failed fetch is silent: the scanned nickname stays.
+            if let credential = candidate.collectionCredential,
+               let header = try? await QQMusicAPI.shared.loginProfileHeader(credential: credential) {
+                if !header.name.isEmpty { name = header.name }
+                avatar = header.avatar
+            }
         case .qishui:
             let verified = try await QishuiMusicAPI.shared.profile(credentials: credentials)
             guard QishuiMusicAPI.string(verified["id"]) == credentials["userid"] else { throw QishuiError.expiredLogin }
             userID = credentials["userid"] ?? ""
         case .kugou:
             userID = credentials["userid"] ?? ""
+            // F1: the QR success already carries the avatar in the
+            // credentials; take it instead of leaving the card blank.
+            avatar = credentials["avatar"]
         case .bodian:
             guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
             userID = credentials["userid"] ?? ""
@@ -478,6 +490,48 @@ final class MusicAccountManager: ObservableObject {
 
     func addedMessage(for item: MusicAccount) -> String {
         currentID == item.id ? "已登录\(item.nickname)" : "已添加\(item.nickname)，可在账号列表中切换"
+    }
+
+    /// QQ accounts already attempted by this launch's backfill, so opening
+    /// the list again does not re-fetch accounts that already failed.
+    private var backfilledQQIDs: Set<String> = []
+
+    /// Whether the nickname is the "QQ音乐用户 <id>" placeholder written
+    /// at login time (or empty), i.e. the real profile was never fetched.
+    static func isPlaceholderNickname(_ nickname: String) -> Bool {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed.hasPrefix("QQ音乐用户")
+    }
+
+    /// QQ accounts whose nickname is still the placeholder or whose avatar
+    /// was never saved: fetch the real profile with that account's own
+    /// credentials and update the stored record (F1). Runs when the
+    /// account list opens; a failed fetch is silent — the placeholder
+    /// stays, and the account is not retried until the next launch.
+    func backfillMissingQQProfiles() async {
+        let candidates = accounts.filter {
+            $0.provider == .qq
+            && ($0.avatarURL == nil || Self.isPlaceholderNickname($0.nickname))
+            && !backfilledQQIDs.contains($0.id)
+        }
+        guard !candidates.isEmpty else { return }
+        for item in candidates {
+            backfilledQQIDs.insert(item.id)
+            let auth = QQMusicAuth(persistsSession: false)
+            auth.importCookies(item.credentials, nickname: item.nickname)
+            guard let credential = auth.collectionCredential,
+                  let header = try? await QQMusicAPI.shared.loginProfileHeader(credential: credential),
+                  !header.name.isEmpty,
+                  let index = accounts.firstIndex(where: { $0.id == item.id }) else { continue }
+            var next = accounts
+            next[index].nickname = header.name
+            if let avatar = header.avatar, !avatar.isEmpty {
+                next[index].avatarURL = avatar
+                next[index].credentials["logo"] = avatar
+            }
+            next[index].credentials["nick"] = header.name
+            try? persist(next)
+        }
     }
 
     private func activate(_ provider: MusicProvider) async {
