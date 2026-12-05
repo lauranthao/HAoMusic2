@@ -1,12 +1,18 @@
 import Combine
 import SwiftUI
 
+/// One platform's version of an album. A tuple can't be Hashable, so the pair is a named type.
+struct CoverFlowAlbumVersion: Hashable {
+    let provider: MusicProvider
+    let id: Int
+}
+
 /// What a card plays.
 enum CoverFlowTarget: Hashable {
     /// Every platform's version of one album, tried in the card's order.
     /// (The reference's playAlbum only asked NetEase — HAo tries each
     /// platform the album is known on, first playable one wins.)
-    case album([(MusicProvider, Int)], name: String)
+    case album([CoverFlowAlbumVersion], name: String)
     case playlist(MusicProvider, Int, name: String)
     case track(Int)
 
@@ -14,7 +20,7 @@ enum CoverFlowTarget: Hashable {
         guard let trackID else { return false }
         switch (self, source) {
         case (.track(let id), _): return id == trackID
-        case (.album(let ids, _), .album(let id)): return ids.contains { $0.1 == id }
+        case (.album(let ids, _), .album(let id)): return ids.contains { $0.id == id }
         case (.playlist(_, let id, _), .playlist(let current)): return id == current
         default: return false
         }
@@ -50,14 +56,14 @@ final class CoverFlowPlayback: ObservableObject {
     /// Tries each platform the album is known on, in the card's order:
     /// the first one that returns songs plays. A platform that fails or
     /// has no songs is skipped, never shown as an error.
-    private func playAlbum(_ ids: [(MusicProvider, Int)], name: String) async throws {
+    private func playAlbum(_ ids: [CoverFlowAlbumVersion], name: String) async throws {
         var lastError: (any Error)?
-        for (provider, id) in ids {
+        for version in ids {
             do {
-                let response = try await MusicAPI.album(provider: provider, id: id)
+                let response = try await MusicAPI.album(provider: version.provider, id: version.id)
                 try Task.checkCancellation()
                 guard !response.songs.isEmpty else { continue }
-                PlayerService.shared.play(tracks: response.songs, source: .album(id), context: .album(id: id, name: name))
+                PlayerService.shared.play(tracks: response.songs, source: .album(version.id), context: .album(id: version.id, name: name))
                 return
             } catch is CancellationError {
                 throw CancellationError()

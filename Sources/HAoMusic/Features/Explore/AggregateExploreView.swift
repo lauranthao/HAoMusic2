@@ -251,13 +251,7 @@ private struct AggregateCategoryShelf: View {
                 playPlaylist(item.playlist.id, provider: item.provider)
             }
             .overlay(alignment: .topLeading) {
-                Text(item.provider.shortName)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(8)
+                PlatformMark.OnCover(providers: [item.provider], side: Theme.Layout.cardSize)
             }
         }
         .buttonStyle(.plain)
@@ -440,12 +434,7 @@ struct AggregateToplistsPage: View {
                     ForEach(model.toplistsByProviderList, id: \.provider) { entry in
                         VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-                                Text(entry.provider.shortName)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Theme.accentText)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Theme.accent.opacity(0.12), in: Capsule())
+                                PlatformMark(provider: entry.provider)
                                 SectionHeader(title: LocalizedStringKey(entry.provider.name),
                                               largeTitle: true)
                             }

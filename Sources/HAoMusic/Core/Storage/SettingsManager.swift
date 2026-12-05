@@ -208,6 +208,7 @@ final class SettingsManager: ObservableObject {
         static let customEqualizerGains = "settings.customEqualizerGains"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
+        static let shakeToRotate = "settings.shakeToRotate"
         #endif
     }
 
@@ -549,6 +550,14 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(keepNowPlayingAwake, forKey: Keys.keepNowPlayingAwake) }
     }
 
+    /// Shake to rotate (Phase 10, N12): shaking the phone toggles
+    /// portrait / landscape, even with the orientation lock on. Off by
+    /// default — enabling it takes over the shake gesture, so the system
+    /// shake-to-undo stops working while it is on.
+    @Published var shakeToRotate: Bool {
+        didSet { UserDefaults.standard.set(shakeToRotate, forKey: Keys.shakeToRotate) }
+    }
+
     @Published var soundEffectPreset: SoundEffectPreset {
         didSet {
             UserDefaults.standard.set(soundEffectPreset.rawValue, forKey: Keys.soundEffectPreset)
@@ -681,6 +690,7 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
+        shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         soundEffectPreset = SoundEffectPreferences.preset(
             from: defaults, key: Keys.soundEffectPreset)
         customEqualizerGains = SoundEffectPreferences.customConfiguration(

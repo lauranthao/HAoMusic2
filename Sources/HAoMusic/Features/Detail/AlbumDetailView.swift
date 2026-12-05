@@ -112,7 +112,7 @@ struct AlbumDetailView: View {
     }
 
     private var onlineContent: some View {
-        TrackListScrollView(trackIDs: displayedTracks.map(\.id), spacing: Theme.Layout.sectionSpacing) {
+        TrackListScrollView(trackIDs: displayedTracks.map(\.id)) {
             if let album {
                 if isCompact {
                     compactHeader(album)
@@ -320,7 +320,7 @@ struct AlbumDetailView: View {
                 : "\(tracks.count) 首 · \(totalDuration)",
             description: album.description
         ) {
-            HStack(spacing: Theme.Spacing.control) {
+            HStack(spacing: Theme.Spacing.small) {
                 DetailPlayButton(disabled: tracks.isEmpty) {
                     player.play(tracks: tracks, source: .album(albumID),
                                 context: .album(id: albumID, name: album.name))

@@ -99,7 +99,7 @@ struct HomeDiscoverySections: View {
         let columns = stride(from: 0, to: tracks.count, by: 3)
             .map { Array(tracks[$0..<min($0 + 3, tracks.count)]) }
         let width = Platform.screenWidth
-        let columnWidth = max(240, (width - Theme.Layout.contentInset * 2) * 0.86)
+        let columnWidth = Theme.Layout.songShelfColumnWidth(availableWidth: width)
         return VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
             SectionHeader(title: LocalizedStringKey(title), largeTitle: true)
                 .padding(.horizontal, Theme.Layout.contentInset)

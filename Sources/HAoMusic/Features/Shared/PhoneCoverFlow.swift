@@ -367,8 +367,8 @@ struct PhoneCoverFlow: View {
             guard let row = displayed else { return }
             play(item, in: row)
         case .album(let ids, _):
-            guard let (provider, id) = ids.first else { return }
-            openDestination(.album(id, provider))
+            guard let first = ids.first else { return }
+            openDestination(.album(first.id, first.provider))
         case .playlist(let provider, let id, _):
             openDestination(.playlist(id, provider))
         }

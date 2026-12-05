@@ -72,7 +72,7 @@ struct PlaylistDetailView: View {
     private var isSearching: Bool { TrackSearch.query(model.filter) != nil }
 
     var body: some View {
-        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id), spacing: Theme.Layout.sectionSpacing) {
+        TrackListScrollView(trackIDs: model.filteredTracks.map(\.id)) {
             headerContent
         } rows: { layout in
             trackList(model.filteredTracks, layout: layout)
@@ -354,7 +354,7 @@ struct PlaylistDetailView: View {
     }
 
     private func actionRow(_ detail: PlaylistDetail) -> some View {
-        HStack(spacing: Theme.Spacing.control) {
+        HStack(spacing: Theme.Spacing.small) {
             DetailPlayButton(disabled: playable.isEmpty) {
                 player.play(tracks: playable, source: .playlist(playlistID),
                             context: .playlist(id: playlistID, name: detail.name))

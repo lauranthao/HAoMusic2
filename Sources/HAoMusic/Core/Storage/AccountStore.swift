@@ -85,8 +85,10 @@ final class AccountStore: ObservableObject {
     private var qqRenewalTask: Task<Void, Never>?
 
     var likedSongsPlaylist: PlaylistSummary? {
-        if provider != .netease { return userPlaylists.first(where: \.isLikedSongsList) }
-        return userPlaylists.first(where: \.isLikedSongsList) ?? userPlaylists.first
+        let list = provider != .netease
+            ? userPlaylists.first(where: \.isLikedSongsList)
+            : (userPlaylists.first(where: \.isLikedSongsList) ?? userPlaylists.first)
+        return list.map { PlatformMusicAPI.shared.applyingLikedCover($0) }
     }
 
     var createdPlaylists: [PlaylistSummary] {
@@ -240,6 +242,7 @@ final class AccountStore: ObservableObject {
                 likedTrackIDs = Set(favorites.map(\.id))
             } else if let liked = playlists.first(where: \.isLikedSongsList) {
                 let favorites = try await PlatformMusicAPI.shared.playlistDetail(id: liked.id).playlist.tracks
+                PlatformMusicAPI.shared.rememberLikedCover(id: liked.id, firstTrack: favorites.first)
                 try MusicProviderContext.shared.check(ticket)
                 guard mutation == mutationRevision,
                       (provider != .qishui && provider != .bodian) || pendingPlatformLikes.isEmpty else { return }

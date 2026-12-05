@@ -22,6 +22,11 @@ final class PlatformMusicAPI {
         var charts: Set<Int> = []
         var pendingCreated: [Int: ProviderPlaylist]? = nil
         var pendingDeleted: [String: Set<Int>]? = nil
+        /// Liked-playlist covers (Phase 10, N1): playlist id → the first
+        /// liked track's cover URL, carrying the `hao-liked-cover` marker.
+        /// Empty until a liked list has loaded its tracks once; old catalog
+        /// files decode fine (the field defaults to empty).
+        var likedCovers: [Int: String] = [:]
     }
     private let url = HAoDirectories.applicationSupport("platform-catalog.json")
     private var loadedCatalog: Catalog?
@@ -98,6 +103,33 @@ final class PlatformMusicAPI {
             }
         }
     }
+    /// Liked-playlist cover (Phase 10, N1): the first liked track's cover,
+    /// stored as a marked URL string — the marker makes ImageCache compose
+    /// the liked cover (dimmed + white heart) in code. Nil until a liked
+    /// list has loaded its tracks once.
+    func likedCover(for playlistID: Int) -> String? { catalog.likedCovers[playlistID] }
+
+    /// Remembers a liked list's cover from its first track. Only persists
+    /// when the cover actually changed; a nil/empty first track clears the
+    /// entry so the playlist falls back to its server cover.
+    func rememberLikedCover(id playlistID: Int, firstTrack: Track?) {
+        let marked = firstTrack?.album.picUrl
+            .flatMap { URL(string: $0)?.markedAsLikedPlaylistCover().absoluteString }
+        guard catalog.likedCovers[playlistID] != marked else { return }
+        catalog.likedCovers[playlistID] = marked
+        persist()
+    }
+
+    /// Rewrites a liked playlist's cover to its composed liked cover. A
+    /// playlist that is not 「我喜欢」, or one whose first track hasn't
+    /// loaded yet, is returned unchanged (its server cover shows).
+    func applyingLikedCover(_ playlist: PlaylistSummary) -> PlaylistSummary {
+        guard playlist.isLikedSongsList, let cover = likedCover(for: playlist.id) else { return playlist }
+        var copy = playlist
+        copy.coverURL = cover
+        return copy
+    }
+
     static func decode<T: Decodable>(_ type: T.Type = T.self, _ object: [String: Any]) throws -> T {
         try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: object))
     }

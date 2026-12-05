@@ -36,12 +36,7 @@ private struct AggregateSectionHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-            Text(provider.shortName)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.accentText)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Theme.accent.opacity(0.12), in: Capsule())
+            PlatformMark(provider: provider)
             SectionHeader(title: LocalizedStringKey(title), action: seeAll, largeTitle: true)
         }
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -215,7 +210,7 @@ struct AggregateHomeView: View {
         let shown = Array(tracks.prefix(30))
         let columns = stride(from: 0, to: shown.count, by: 3)
             .map { Array(shown[$0..<min($0 + 3, shown.count)]) }
-        let columnWidth = max(240, (Platform.screenWidth - Theme.Layout.contentInset * 2) * 0.86)
+        let columnWidth = Theme.Layout.songShelfColumnWidth(availableWidth: Platform.screenWidth)
         return VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
             AggregateSectionHeader(provider: provider, title: title,
                                    seeAll: { openDestination(.aggregateHomeSection(section)) })

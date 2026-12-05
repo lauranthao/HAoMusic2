@@ -209,7 +209,7 @@ public final class CarPlayConnector: NSObject {
         recommend.emptyViewTitleVariants = [String(localized: "正在加载推荐…")]
 
         let curated = CPListTemplate(title: String(localized: "精选"), sections: [])
-        curated.tabImage = UIImage(systemName: "square.grid.2x2")
+        curated.tabImage = UIImage(systemName: "safari")
         curated.emptyViewTitleVariants = [String(localized: "正在加载精选…")]
 
         let fm = CPListTemplate(title: String(localized: "漫游"), sections: [])

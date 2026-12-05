@@ -50,7 +50,7 @@ struct CollectionsView: View {
                 subtitle: [album.artistName, collected.platforms.map(\.shortName).joined(separator: "/")]
                     .filter { !$0.isEmpty }.joined(separator: " · "),
                 providers: collected.platforms,
-                target: .album(collected.hits.map { ($0.provider, $0.item.id) }, name: album.name))
+                target: .album(collected.hits.map { CoverFlowAlbumVersion(provider: $0.provider, id: $0.item.id) }, name: album.name))
         }
     }
 

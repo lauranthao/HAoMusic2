@@ -27,7 +27,7 @@ struct DownloadedMusicView: View {
     var body: some View {
         let displayed = tracks
         let visible = !downloads.isReady && downloads.errorMessage == nil ? [] : displayed
-        TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Layout.sectionSpacing) {
+        TrackListScrollView(trackIDs: visible.map(\.id)) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 #if os(iOS)
                 // Big title + avatar on the 24pt content edge (see

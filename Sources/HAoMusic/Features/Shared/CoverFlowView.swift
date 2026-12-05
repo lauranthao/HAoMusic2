@@ -257,7 +257,7 @@ private struct CoverFlowCover: View, Equatable {
     var body: some View {
         VStack(spacing: 1) {
             face
-                .overlay(alignment: .topLeading) { CoverFlowProviderMarks(providers: item.providers, side: side) }
+                .overlay(alignment: .topLeading) { PlatformMark.OnCover(providers: item.providers, side: side) }
             Color(white: floor)
                 .frame(width: side, height: side * CoverFlowGeometry.reflectionRatio)
                 .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
@@ -294,29 +294,6 @@ private struct CoverFlowArtwork<Placeholder: View>: View {
 
     var body: some View {
         CachedAsyncImage(url: item.coverURL, animated: false, placeholder: placeholder)
-    }
-}
-
-/// HAo's own platform marks: one small text pill per platform, with the
-/// platform's short name. No glyph paths — text only, drawn in HAo's style.
-struct CoverFlowProviderMarks: View {
-    let providers: [MusicProvider]
-    var side: CGFloat = 200
-
-    var body: some View {
-        if !providers.isEmpty {
-            HStack(spacing: 4) {
-                ForEach(providers, id: \.self) { provider in
-                    Text(provider.shortName)
-                        .font(.system(size: max(9, side * 0.045), weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.45), in: Capsule())
-                }
-            }
-            .padding(6)
-        }
     }
 }
 

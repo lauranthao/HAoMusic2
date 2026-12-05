@@ -525,7 +525,7 @@ struct HomeView: View {
         let columns = stride(from: 0, to: tracks.count, by: rowsPerColumn)
             .map { Array(tracks[$0..<min($0 + rowsPerColumn, tracks.count)]) }
         let width = songShelfWidth > 0 ? songShelfWidth : Platform.screenWidth
-        let columnWidth = max(240, (width - Theme.Layout.contentInset * 2) * 0.86)
+        let columnWidth = Theme.Layout.songShelfColumnWidth(availableWidth: width)
         return SectionShelfScroll(edgeInset: Theme.Layout.trackListInset) {
             ForEach(columns.indices, id: \.self) { index in
                 TrackListView(tracks: columns[index], style: .compact, source: .none)

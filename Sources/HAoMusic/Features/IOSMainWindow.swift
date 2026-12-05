@@ -180,9 +180,13 @@ public struct IOSMainWindow: View {
                     // path, so the 150ms coalescing window stays intact.
                     player.checkpointPlayback()
                     PlaybackStateStorage.flush()
+                    // Shake-to-rotate stops in the background: no motion
+                    // sampling while the app isn't visible.
+                    ShakeToRotate.shared.stop()
                     return
                 }
                 guard phase == .active else { return }
+                if settings.shakeToRotate { ShakeToRotate.shared.start() }
                 if let last = lastForegroundRefresh, Date().timeIntervalSince(last) < 300 { return }
                 lastForegroundRefresh = Date()
                 Task {
@@ -201,6 +205,9 @@ public struct IOSMainWindow: View {
             .onOpenURL { url in handleOpenURL(url) }
             .task(id: settings.showMainWindowAmbientBackground) {
                 artworkStore.setArtworkNeeded(settings.showMainWindowAmbientBackground)
+            }
+            .task(id: settings.shakeToRotate) {
+                if settings.shakeToRotate { ShakeToRotate.shared.start() } else { ShakeToRotate.shared.stop() }
             }
             .onChange(of: settings.wallpaperEnabled) { _ in wallpaperLoader.refresh() }
             .onChange(of: settings.wallpaperCurrent) { _ in wallpaperLoader.refresh() }
@@ -572,7 +579,7 @@ public struct IOSMainWindow: View {
                 tabStack(.home) { HomeView() }
             }
 
-            Tab("精选", systemImage: "square.grid.2x2", value: .explore) {
+            Tab("精选", systemImage: "safari", value: .explore) {
                 tabStack(.explore) { ExploreView() }
             }
 
@@ -808,7 +815,7 @@ extension IOSMainWindow {
     // on both tab implementations: wave.3.right.circle.
     static let tabItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "推荐", icon: "house"),
-        .init(tab: .explore, title: "精选", icon: "square.grid.2x2"),
+        .init(tab: .explore, title: "精选", icon: "safari"),
         .init(tab: .fm, title: "漫游", icon: "wave.3.right.circle"),
         .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
         .init(tab: .library, title: "我的", icon: "person.crop.circle"),

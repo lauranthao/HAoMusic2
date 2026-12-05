@@ -37,7 +37,7 @@ struct RecentsView: View {
     private let player = PlayerService.shared
 
     var body: some View {
-        TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact, spacing: Theme.Layout.sectionSpacing) {
+        TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 #if os(iOS)
                 // Big title + avatar on the 24pt content edge (see
@@ -395,7 +395,7 @@ struct CloudView: View {
 
     private var list: some View {
         let displayed = model.filteredTracks
-        return TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact, spacing: Theme.Layout.sectionSpacing) {
+        return TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 #if os(iOS)
                 // Big title + avatar on the 24pt content edge (see

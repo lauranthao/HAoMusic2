@@ -79,6 +79,7 @@ final class PlaylistContent: ObservableObject {
             let saved = applyingRecommendations(to: saved)
             detail = saved.detail
             tracks = saved.detail.tracks
+            rememberLikedCoverIfNeeded()
             privileges = saved.privileges
             isLoading = false
             if background, !saved.needsBackgroundRefresh(summary: summary) { return }
@@ -120,6 +121,7 @@ final class PlaylistContent: ObservableObject {
             loaded.tracks = loaded.trackIds.compactMap { known[$0.id] }
             detail = loaded
             tracks = loaded.tracks.filter { !reducedRecommendationIDs.contains($0.id) }
+            rememberLikedCoverIfNeeded()
             let ids = Set(loaded.trackIds.map(\.id))
             merge(privileges: response.privileges, retaining: ids)
             isLoading = false
@@ -130,6 +132,14 @@ final class PlaylistContent: ObservableObject {
             errorMessage = error is OfflineAudioError
                 ? String(localized: "无法加载歌单，请重试") : error.localizedDescription
         }
+    }
+
+    /// N1: a liked list's cover is its first track's cover. The detail just
+    /// landed (snapshot or network) — remember it so the library shelves can
+    /// show the composed liked cover. Any other playlist is a no-op.
+    private func rememberLikedCoverIfNeeded() {
+        guard let detail, detail.specialType == 5 else { return }
+        PlatformMusicAPI.shared.rememberLikedCover(id: playlistID, firstTrack: tracks.first)
     }
 
     private func loadRemainingTracks(generation: Int, scope: String?, token: UUID?, background: Bool) async throws {

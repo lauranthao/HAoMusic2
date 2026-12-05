@@ -361,7 +361,7 @@ final class CoverFlowFlip {
     private func marks(of providers: [MusicProvider], side: CGFloat) -> CGImage? {
         guard !providers.isEmpty else { return nil }
         if let known = marks[providers] { return known }
-        let view = CoverFlowProviderMarks(providers: providers, side: side)
+        let view = PlatformMark.OnCover(providers: providers, side: side)
             .frame(width: side, height: side, alignment: .topLeading)
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale

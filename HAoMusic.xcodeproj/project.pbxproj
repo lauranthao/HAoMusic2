@@ -134,7 +134,11 @@
 		5DEA2377928FB65204E23AD5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverFlowView.swift; sourceTree = "<group>"; };
 		893B2EE9554979DCD49D8928 = {isa = PBXBuildFile; fileRef = 5DEA2377928FB65204E23AD5; };
 		256AD27C8D4700B80691780A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverFlowPlayback.swift; sourceTree = "<group>"; };
+		42C4DE8508F40BB2DCE763B1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeToRotate.swift; sourceTree = "<group>"; };
+		B08E9D620D12D36B51B9CE32 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformMark.swift; sourceTree = "<group>"; };
 		F67E73738F58B0817E3ED5C8 = {isa = PBXBuildFile; fileRef = 256AD27C8D4700B80691780A; };
+		A2EB1B99E8B622434C24F56F = {isa = PBXBuildFile; fileRef = 42C4DE8508F40BB2DCE763B1; };
+		0D114735F382E03165663E3D = {isa = PBXBuildFile; fileRef = B08E9D620D12D36B51B9CE32; };
 		1BAF271D650009F769EF1FE6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverFlowFlip.swift; sourceTree = "<group>"; };
 		F4F480832EDE2F35F92B315B = {isa = PBXBuildFile; fileRef = 1BAF271D650009F769EF1FE6; };
 		89182E1020731067FA44B354 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCoverFlow.swift; sourceTree = "<group>"; };
@@ -487,6 +491,7 @@
 		DE207876BC6E010713665CED = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase7SourcePickerTests.swift; sourceTree = "<group>"; };
 		266CDEC8045ED6A6B28B9C29 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase8LoginTests.swift; sourceTree = "<group>"; };
 		F85CE9F177CA80633E92B949 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase9CoverFlowTests.swift; sourceTree = "<group>"; };
+		B197E0B540071EE817981AA5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase10PolishTests.swift; sourceTree = "<group>"; };
 		6094DDB59ACDB1B160DFEFF0 = {isa = PBXBuildFile; fileRef = 92B7F09268F8854150A8B693; };
 		76472CAADCB865546C9FE162 = {isa = PBXBuildFile; fileRef = 45547D31675E010AAB07FED0; };
 		F0F9BC4021D43800AA11ED9F = {isa = PBXBuildFile; fileRef = 05BCC28211ACFE0B830229F1; };
@@ -502,6 +507,7 @@
 		09E7FCE498AF40F509DC563C = {isa = PBXBuildFile; fileRef = DE207876BC6E010713665CED; };
 		9BC227C9262A517C5083E4B5 = {isa = PBXBuildFile; fileRef = 266CDEC8045ED6A6B28B9C29; };
 		050462DE2CD27B4347CC832B = {isa = PBXBuildFile; fileRef = F85CE9F177CA80633E92B949; };
+		FAA36F04B084700D6D54B83F = {isa = PBXBuildFile; fileRef = B197E0B540071EE817981AA5; };
 		F6C948F7E6A2DEF4B11B198A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformOrderSheet.swift; sourceTree = "<group>"; };
 		A0E0F7087E22615597BDC232 = {isa = PBXBuildFile; fileRef = F6C948F7E6A2DEF4B11B198A; };
 		1A780D2B35EA4167DF71F5E3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -922,6 +928,7 @@
 				1010193FA7EC352ADE2E8134,
 				D34F349F9AF9379C19474C70,
 				A3B3802FA1ADBC52F34631C5,
+				42C4DE8508F40BB2DCE763B1,
 			);
 			name = Player;
 			path = Player;
@@ -1238,6 +1245,7 @@
 				DC7590B1B5E285D8F2B62847,
 				217A70B570E24D2499C8757D,
 				C64B7156B23515011BEE1B8F,
+				B08E9D620D12D36B51B9CE32,
 			);
 			name = DesignSystem;
 			path = DesignSystem;
@@ -1766,6 +1774,8 @@
 				4F0A13B5B5199883657B095D,
 				893B2EE9554979DCD49D8928,
 				F67E73738F58B0817E3ED5C8,
+				A2EB1B99E8B622434C24F56F,
+				0D114735F382E03165663E3D,
 				F4F480832EDE2F35F92B315B,
 				5A09781A38B7A5B691B6CF7C,
 				DDBF704039016A360C784322,
@@ -2116,6 +2126,7 @@
 				09E7FCE498AF40F509DC563C,
 				9BC227C9262A517C5083E4B5,
 				050462DE2CD27B4347CC832B,
+				FAA36F04B084700D6D54B83F,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2262,6 +2273,7 @@
 				DE207876BC6E010713665CED,
 				266CDEC8045ED6A6B28B9C29,
 				F85CE9F177CA80633E92B949,
+				B197E0B540071EE817981AA5,
 			);
 			path = HAoMusicTests;
 			sourceTree = "<group>";

@@ -227,6 +227,13 @@ enum Theme {
         /// shadows and press scale never clip (see SectionShelfScroll).
         static let shelfVerticalBreathing: CGFloat = 6
         static let cardSize: CGFloat = 160
+        /// One width for every horizontal song-list column (home, discovery,
+        /// aggregate home): 86% of the available width with a 240pt floor,
+        /// so the next column always peeks in. HAo's own value — the
+        /// formula used to be inlined at three call sites.
+        static func songShelfColumnWidth(availableWidth: CGFloat) -> CGFloat {
+            max(240, (availableWidth - contentInset * 2) * 0.86)
+        }
         static func fittedShelfCardSize(availableWidth: CGFloat, leadingInset: CGFloat, spacing: CGFloat = 16) -> CGFloat {
             let usableWidth = availableWidth - leadingInset - spacing
             // A zero-width proposal while the split view is resizing still needs one 1pt card.

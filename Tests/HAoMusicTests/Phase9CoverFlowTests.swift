@@ -95,7 +95,7 @@ final class Phase9CoverFlowTests: XCTestCase {
         XCTAssertTrue(CoverFlowTarget.track(5).isCurrent(source: .album(1), trackID: 5))
         XCTAssertFalse(CoverFlowTarget.track(5).isCurrent(source: .album(1), trackID: 6))
         XCTAssertFalse(CoverFlowTarget.track(5).isCurrent(source: .album(1), trackID: nil))
-        let album = CoverFlowTarget.album([(.netease, 3), (.qq, 4)], name: "叶惠美")
+        let album = CoverFlowTarget.album([CoverFlowAlbumVersion(provider: .netease, id: 3), CoverFlowAlbumVersion(provider: .qq, id: 4)], name: "叶惠美")
         XCTAssertTrue(album.isCurrent(source: .album(4), trackID: 9))
         XCTAssertFalse(album.isCurrent(source: .album(5), trackID: 9))
         let playlist = CoverFlowTarget.playlist(.qq, 7, name: "歌单")
@@ -192,7 +192,7 @@ final class Phase9CoverFlowTests: XCTestCase {
         let destination: Destination = .collections(.albums)
         let item = CoverFlowItem(id: "album-1", cover: nil, title: "叶惠美", subtitle: "周杰伦",
                                  providers: [.netease],
-                                 target: .album([(.netease, 1)], name: "叶惠美"))
+                                 target: .album([CoverFlowAlbumVersion(provider: .netease, id: 1)], name: "叶惠美"))
         center.publishAlbums([item], for: destination)
         let albums = center.albums[destination]
         XCTAssertEqual(albums?.count, 1)

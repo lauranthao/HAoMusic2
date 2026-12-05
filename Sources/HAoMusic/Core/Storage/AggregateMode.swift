@@ -226,7 +226,9 @@ final class AggregateMode: ObservableObject {
                 if provider == .netease || provider == .qq {
                     liked = try await MusicAPI.likedTrackIDs(uid: Int(userID) ?? 0)
                 } else if let likedList = playlists.first(where: \.isLikedSongsList) {
-                    liked = try await PlatformMusicAPI.shared.playlistDetail(id: likedList.id).playlist.tracks.map(\.id)
+                    let likedTracks = try await PlatformMusicAPI.shared.playlistDetail(id: likedList.id).playlist.tracks
+                    PlatformMusicAPI.shared.rememberLikedCover(id: likedList.id, firstTrack: likedTracks.first)
+                    liked = likedTracks.map(\.id)
                 } else { liked = [] }
                 guard accepts(ticket, gate, provider, userID) else { return }
                 if pendingLikes.isEmpty { libraries[provider]?.likedIDs = Set(liked) }
@@ -250,13 +252,14 @@ final class AggregateMode: ObservableObject {
     func likedPlaylist(of provider: MusicProvider) -> PlaylistSummary? {
         if provider == account.provider { return account.likedSongsPlaylist }
         return libraries[provider]?.playlists.first(where: \.isLikedSongsList)
+            .map { PlatformMusicAPI.shared.applyingLikedCover($0) }
     }
 
     /// A platform's whole library: 「我喜欢」 first, then created, then saved playlists.
     func playlists(of provider: MusicProvider) -> [PlaylistSummary] {
         let all = provider == account.provider ? account.userPlaylists : libraries[provider]?.playlists ?? []
         let liked = provider == account.provider ? account.likedSongsPlaylist?.id : all.first(where: \.isLikedSongsList)?.id
-        return all.filter { $0.id == liked }
+        return all.filter { $0.id == liked }.map { PlatformMusicAPI.shared.applyingLikedCover($0) }
             + all.filter { $0.id != liked && isCreated($0, on: provider) }
             + all.filter { $0.id != liked && !isCreated($0, on: provider) }
     }
@@ -270,7 +273,7 @@ final class AggregateMode: ObservableObject {
         let all = libraries[provider]?.playlists ?? []
         let liked = all.first(where: \.isLikedSongsList)
         let created = all.filter { $0.id != liked?.id && isCreated($0, on: provider) }
-        return (liked.map { [$0] } ?? []) + created
+        return (liked.map { [PlatformMusicAPI.shared.applyingLikedCover($0)] } ?? []) + created
     }
 
     /// Saved (subscribed) playlists, without 「我喜欢」 and without created ones.

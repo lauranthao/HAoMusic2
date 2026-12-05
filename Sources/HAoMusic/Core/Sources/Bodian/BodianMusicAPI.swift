@@ -443,11 +443,6 @@ final class BodianMusicAPI {
         try await data("service/home/module", [("moduleId", String(id))])
     }
 
-    func homePlaylists() async throws -> [ProviderPlaylist] {
-        let rows = try await homeModule(2)["songList"] as? [[String: Any]] ?? []
-        return rows.compactMap { Self.playlist($0) }
-    }
-
     func homeSongs() async throws -> [ProviderSong] {
         (try await homeModule(3)["musicList"] as? [[String: Any]] ?? []).compactMap(Self.song)
     }

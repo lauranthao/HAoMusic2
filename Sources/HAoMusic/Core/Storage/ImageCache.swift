@@ -67,7 +67,9 @@ actor ImageCache {
         // The exact file, decoded once: it is both the preview and the answer.
         let exact = onCachedImage == nil ? nil : diskImage(for: diskKey, requestedURL: url)
         if let onCachedImage, let preview = exact ?? cachedVariant(for: url) {
-            await onCachedImage(preview)
+            // A liked cover's preview is composed too, so the plain cover
+            // never flashes before the heart lands.
+            await onCachedImage(Self.likedFallback(preview, for: url) ?? preview)
         }
         guard !Task.isCancelled else { return nil }
         // Delivering the preview hops to MainActor; another caller may have
@@ -75,26 +77,35 @@ actor ImageCache {
         if let cached = memory.object(forKey: memoryKey) { return cached }
         if let existing = inflight[key] {
             let result = await existing.task.value
-            return result ?? cachedVariant(for: url)
+            return result ?? Self.likedFallback(cachedVariant(for: url), for: url)
         }
         let task = Task<PlatformImage?, Never> { [self] in
             let fileURL = directory.appendingPathComponent(diskKey)
+            var source: PlatformImage?
             if let image = exact ?? diskImage(for: diskKey, requestedURL: url) {
-                return image
+                source = image
+            } else if let data = await offlineArtwork(url.imageSourceURL),
+                      let image = Self.decode(data, for: url) {
+                source = image
+            } else if let (data, response) = try? await session.data(from: url.imageSourceURL),
+                      (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+                      let image = Self.decode(data, for: url) {
+                if generation == requestGeneration {
+                    try? data.write(to: fileURL, options: .atomic)
+                    // 03-F11: evict oldest-first right after a write, on this
+                    // actor — never on the main thread, and never a full
+                    // rescan per read (`usage()` stays a pure measurement).
+                    await enforceDiskLimit()
+                }
+                source = image
             }
-            if let data = await offlineArtwork(url.imageSourceURL),
-               let image = Self.decode(data, for: url) { return image }
-            guard let (data, response) = try? await session.data(from: url.imageSourceURL),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  let image = Self.decode(data, for: url) else { return nil }
-            if generation == requestGeneration {
-                try? data.write(to: fileURL, options: .atomic)
-                // 03-F11: evict oldest-first right after a write, on this
-                // actor — never on the main thread, and never a full
-                // rescan per read (`usage()` stays a pure measurement).
-                await enforceDiskLimit()
-            }
-            return image
+            // A liked-playlist cover is composed here (first-track cover
+            // dimmed + white heart). The disk file keeps the plain source
+            // image; only the in-memory result under the marked URL is
+            // composed — and every caller sharing this task gets the same
+            // composed image.
+            if url.isLikedPlaylistCover { return source.flatMap(Self.likedCoverComposed(from:)) }
+            return source
         }
         inflight[key] = Request(generation: requestGeneration, task: task)
         let result = await task.value
@@ -107,7 +118,7 @@ actor ImageCache {
         }
         // Do not store a smaller fallback under the requested size: a later
         // online request must still be able to fetch the full-resolution image.
-        return result ?? cachedVariant(for: url)
+        return result ?? Self.likedFallback(cachedVariant(for: url), for: url)
     }
 
     private func diskImage(for key: String, requestedURL: URL) -> PlatformImage? {
@@ -173,7 +184,78 @@ actor ImageCache {
         #endif
     }
 
+    /// Composes a fallback (uncached-variant) image for a liked cover. The
+    /// task result itself is already composed — never run this on it, or
+    /// the cover dims and the heart draws twice.
+    private static func likedFallback(_ image: PlatformImage?, for url: URL) -> PlatformImage? {
+        guard let image, url.isLikedPlaylistCover else { return image }
+        return likedCoverComposed(from: image)
+    }
+
+    /// Composes a liked-playlist cover in code: the first-track cover dimmed
+    /// 20% with a white heart on top. HAo's own heart geometry (0.4x the
+    /// shorter side, centered a touch above middle, soft shadow) — the dim
+    /// plus the shadow keep the white heart readable on light covers too.
+    /// Returns nil if the image can't be drawn.
+    private static func likedCoverComposed(from image: PlatformImage) -> PlatformImage? {
+        #if os(macOS)
+        guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        #else
+        guard let pixels = image.cgImage else { return nil }
+        #endif
+        let width = pixels.width, height = pixels.height
+        guard width > 0, height > 0 else { return nil }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.draw(pixels, in: rect)
+        context.setFillColor(CGColor(gray: 0, alpha: 0.2))
+        context.fill(rect)
+        let side = min(CGFloat(width), CGFloat(height)) * 0.4
+        let center = CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.04)
+        context.setShadow(offset: CGSize(width: 0, height: -side * 0.03), blur: side * 0.08,
+                          color: CGColor(gray: 0, alpha: 0.35))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.addPath(heartPath(center: center, side: side))
+        context.fillPath()
+        guard let composed = context.makeImage() else { return nil }
+        #if os(macOS)
+        return platformImage(composed)
+        #else
+        return PlatformImage(cgImage: composed, scale: 1, orientation: image.imageOrientation)
+        #endif
+    }
+
+    /// A heart in the context's (y-up) coordinate space: the bottom tip,
+    /// two lobes, back to the tip. HAo's own control points.
+    private static func heartPath(center: CGPoint, side: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let cx = center.x, cy = center.y
+        let hw = side / 2, hh = side / 2
+        path.move(to: CGPoint(x: cx, y: cy - hh))
+        path.addCurve(to: CGPoint(x: cx - hw, y: cy + hh * 0.15),
+                      control1: CGPoint(x: cx - hw * 0.55, y: cy - hh * 0.55),
+                      control2: CGPoint(x: cx - hw, y: cy - hh * 0.35))
+        path.addCurve(to: CGPoint(x: cx, y: cy + hh * 0.35),
+                      control1: CGPoint(x: cx - hw, y: cy + hh * 0.55),
+                      control2: CGPoint(x: cx - hw * 0.45, y: cy + hh * 0.35))
+        path.addCurve(to: CGPoint(x: cx + hw, y: cy + hh * 0.15),
+                      control1: CGPoint(x: cx + hw * 0.45, y: cy + hh * 0.35),
+                      control2: CGPoint(x: cx + hw, y: cy + hh * 0.55))
+        path.addCurve(to: CGPoint(x: cx, y: cy - hh),
+                      control1: CGPoint(x: cx + hw, y: cy - hh * 0.35),
+                      control2: CGPoint(x: cx + hw * 0.55, y: cy - hh * 0.55))
+        path.closeSubpath()
+        return path
+    }
+
     private func cachedVariant(for url: URL) -> PlatformImage? {
+        // A liked-cover URL carries a local marker; its variants live under
+        // the bare source URL (the disk file is the plain source image, and
+        // a memory hit must be the source too — the caller composes exactly
+        // once, so a composed variant must never come back through here).
+        let url = url.removingLikedPlaylistCoverMarker()
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.queryItems?.contains(where: { $0.name == "param" }) == true else { return nil }
         let otherItems = components.queryItems?.filter { $0.name != "param" } ?? []

@@ -42,6 +42,27 @@ struct NowPlayingArtworkView: View {
                 artworkSurface(size: size, cornerRadius: cornerRadius)
             }
         }
+        // Swipe the artwork to skip (Phase 10, NowPlayingArtworkSwipe):
+        // left = next, right = previous. On the shared component, so the
+        // portrait, landscape and compact layouts all get it. Tap still
+        // opens lyrics / the album — the drag only claims a touch that
+        // actually moves (24pt), and only a deliberate horizontal swipe
+        // (48pt, flatter than tall) skips. `previous()` already no-ops in
+        // FM and restarts the track past 4s, so no extra gating here.
+        .gesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                .onEnded { value in
+                    guard player.currentTrack != nil else { return }
+                    let translation = value.translation
+                    guard abs(translation.width) > 48,
+                          abs(translation.width) > abs(translation.height) * 1.5 else { return }
+                    if translation.width < 0 {
+                        player.next()
+                    } else {
+                        player.previous()
+                    }
+                }
+        )
     }
 
     private func artworkSurface(size: CGFloat, cornerRadius: CGFloat = Theme.Radius.detail) -> some View {
