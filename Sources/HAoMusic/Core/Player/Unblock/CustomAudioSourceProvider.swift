@@ -238,7 +238,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
             let network = DownloadManager.shared.network
             return (network.expensive || network.constrained) ? 4 : 8
         }
-        let outcome = await withTaskGroup(of: ScriptEvent.self) { group in
+        let outcome = await withTaskGroup(of: ScriptEvent.self, returning: ResolveOutcome.self) { group in
             var next = 0
             func addNext() {
                 guard next < sources.count else { return }
