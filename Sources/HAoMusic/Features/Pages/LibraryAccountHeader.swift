@@ -18,7 +18,7 @@ struct LibraryAccountEntry: Identifiable {
     /// Signed-in, enabled platforms in the user's order. The current
     /// provider's entry takes its nickname/avatar from the live
     /// AccountStore profile; the others read their saved MusicAccount.
-    static func entries() -> [LibraryAccountEntry] {
+    @MainActor static func entries() -> [LibraryAccountEntry] {
         let mode = AggregateMode.shared
         return mode.providers.compactMap { provider in
             if provider == AccountStore.shared.provider, let profile = AccountStore.shared.profile {
