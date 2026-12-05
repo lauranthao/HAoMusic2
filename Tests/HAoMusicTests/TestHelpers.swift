@@ -39,8 +39,8 @@ enum HAoTestSupport {
     }
 
     /// A download job for one local track. Its `id` is a fresh random UUID.
-    static func downloadJob(trackID: Int, scope: String = "netease:123") -> DownloadJob {
-        DownloadJob(scope: scope, track: track(id: trackID), quality: "flac",
+    static func downloadJob(trackID: Int) -> DownloadJob {
+        DownloadJob(track: track(id: trackID), quality: "flac",
                     owner: "single:\(trackID)", allowsMetered: false)
     }
 

@@ -16,7 +16,9 @@ import UIKit
 extension PlayerService {
     // MARK: - Offline playback (downloads)
 
-    /// Downloads belong to one account; see `activateAccount`.
+    /// The account the player is serving, for the streaming cache's scope
+    /// only — downloads themselves belong to the device now
+    /// (`DownloadManager.scope`), not to an account.
     var offlineAccountScope: String? { AccountStore.shared.offlineScope }
 
     var usesOfflineQueue: Bool { networkState.isKnown && !networkState.connected }
@@ -30,16 +32,14 @@ extension PlayerService {
     /// or better; offline, any quality will do.
     func acquireOfflineLease(for track: Track, generation: Int, reusing lease: OfflinePlaybackLease? = nil,
                                      anyQuality: Bool = false) async -> OfflinePlaybackLease? {
-        let scope = offlineAccountScope
         var lease = lease
-        if lease == nil, let scope {
-            lease = try? await OfflineStore.shared.acquire(accountScope: scope, trackID: track.id,
+        if lease == nil {
+            lease = try? await OfflineStore.shared.acquire(accountScope: DownloadManager.scope, trackID: track.id,
                 preferredQuality: SettingsManager.shared.audioQuality.rawValue,
                 allowLowerQuality: anyQuality || !networkState.connected)
         }
         guard let lease else { return nil }
-        guard generation == resolveGeneration, scope == offlineAccountScope,
-              lease.descriptor.identity.accountScope == scope else {
+        guard generation == resolveGeneration else {
             try? await OfflineStore.shared.release(lease)
             return nil
         }
@@ -107,7 +107,6 @@ extension PlayerService {
         offlineScanID = requestID
         resolveGeneration += 1
         let generation = resolveGeneration
-        let scope = offlineAccountScope
         var candidates = nextCandidates()
         if excludingFailedCurrent { candidates.removeAll { $0.origin == .queue(currentIndex) } }
         engine.replaceCurrentItem(with: nil)
@@ -115,11 +114,10 @@ extension PlayerService {
         isPlaying = false
         offlineScan = Task { [weak self] in
             guard let self, !Task.isCancelled, self.offlineScanID == requestID else { return }
-            let selected = try? await OfflineQueueSelector.firstAvailable(candidates, scope: scope,
+            let selected = try? await OfflineQueueSelector.firstAvailable(candidates,
                 quality: SettingsManager.shared.audioQuality.rawValue, store: .shared,
                 isCached: { await self.isCachedForOffline($0) })
-            guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation,
-                  self.offlineAccountScope == scope else {
+            guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation else {
                 if let lease = selected?.lease { try? await OfflineStore.shared.release(lease) }
                 return
             }
@@ -166,37 +164,6 @@ extension PlayerService {
         case .queue(let index): return activeQueue.indices.contains(index) && activeQueue[index].id == candidate.track.id
         case .fm(let index): return fmUpcoming.indices.contains(index) && fmUpcoming[index].id == candidate.track.id
         }
-    }
-
-    /// Downloads belong to one account. Audio leased under the previous
-    /// account stops, and the offline queue scan starts over.
-    func activateAccount(scope: String?) {
-        // A nil scope is transient — the profile is still loading or the
-        // login is refreshing — not a switch: pause new offline work but
-        // keep the current lease playing and the in-memory list intact
-        // (03-F07). Only a real switch between two non-nil scopes stops
-        // playback; explicit logout already stops it through
-        // resetForMusicAccountChange before this is ever called with nil.
-        guard let scope else {
-            offlineScan?.cancel()
-            offlineScan = nil
-            offlineScanID = UUID()
-            return
-        }
-        guard offlineActivatedScope != scope else { return }
-        let hadScope = offlineActivatedScope != nil
-        offlineActivatedScope = scope
-        offlineScan?.cancel()
-        offlineScan = nil
-        offlineScanID = UUID()
-        offlineIssue = nil
-        scheduleUpdatePrefetch()
-        guard hadScope, offlinePlaybackLease != nil else { return }
-        resolveGeneration += 1
-        engine.replaceCurrentItem(with: nil)
-        releaseCurrentPlaybackResources()
-        isPlaying = false
-        NowPlayingManager.shared.updateElapsed(progress, rate: 0)
     }
 }
 #endif

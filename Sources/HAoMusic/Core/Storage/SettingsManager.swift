@@ -30,6 +30,44 @@ enum AudioQuality: String, CaseIterable, Identifiable {
     }
 }
 
+enum DownloadQuality: String, CaseIterable, Identifiable {
+    case followPlayback
+    case standard
+    case higher
+    case lossless
+    case hires
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .followPlayback: return String(localized: "跟随播放音质")
+        case .standard: return AudioQuality.standard.displayName
+        case .higher: return AudioQuality.higher.displayName
+        case .lossless: return AudioQuality.lossless.displayName
+        case .hires: return AudioQuality.hires.displayName
+        }
+    }
+
+    /// The fixed tier this case downloads at, or nil when the download
+    /// follows the playback quality. There is deliberately no `exhigh`
+    /// case: the download ceiling is Hi-Res, and a fixed extreme-high
+    /// choice would need a sixth case (see `preferredDownloadQuality`).
+    var fixedQuality: AudioQuality? {
+        switch self {
+        case .followPlayback: return nil
+        case .standard: return .standard
+        case .higher: return .higher
+        case .lossless: return .lossless
+        case .hires: return .hires
+        }
+    }
+
+    /// The tiers a one-off download choice can pick: every case except
+    /// "follow playback", which is a setting, not a tier to download at.
+    static var fixedChoices: [DownloadQuality] { allCases.filter { $0 != .followPlayback } }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case auto, light, dark
 
@@ -118,6 +156,7 @@ final class SettingsManager: ObservableObject {
     /// the key the same way.
     enum Keys {
         static let quality = "settings.audioQuality"
+        static let downloadQuality = "settings.downloadQuality"
         static let appearance = "settings.appearance"
         static let nowPlayingMode = "settings.nowPlayingMode"
         static let landscapeNowPlayingStyle = "settings.landscapeNowPlayingStyle"
@@ -165,6 +204,28 @@ final class SettingsManager: ObservableObject {
 
     @Published var audioQuality: AudioQuality {
         didSet { UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality) }
+    }
+
+    /// Which tier a download asks for. `followPlayback` tracks the
+    /// playback quality, capped at Hi-Res (the download ceiling — a
+    /// Master tier is never offered for downloads).
+    @Published var downloadQuality: DownloadQuality {
+        didSet { UserDefaults.standard.set(downloadQuality.rawValue, forKey: Keys.downloadQuality) }
+    }
+
+    /// The tier a plain download tap (or a bulk download) actually
+    /// requests: the fixed choice, or the playback quality capped at
+    /// Hi-Res when following. The cap is explicit even though the
+    /// playback quality tops out at Hi-Res today, so a future tier
+    /// above it cannot leak into downloads.
+    var preferredDownloadQuality: AudioQuality {
+        guard let fixed = downloadQuality.fixedQuality else {
+            let rank = AudioQuality.allCases.map(\.rawValue)
+            guard let playback = rank.firstIndex(of: audioQuality.rawValue),
+                  let ceiling = rank.firstIndex(of: AudioQuality.hires.rawValue) else { return audioQuality }
+            return AudioQuality(rawValue: rank[min(playback, ceiling)]) ?? audioQuality
+        }
+        return fixed
     }
 
     static let audioCacheSizeRangeMB = 100...10_000
@@ -536,6 +597,7 @@ final class SettingsManager: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
+        downloadQuality = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) ?? .followPlayback
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool

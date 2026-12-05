@@ -22,15 +22,19 @@ enum UnblockService {
         var failures: [UnblockFailure] = []
     }
 
+    /// - Parameter quality: when set, the unlock provider is asked for
+    ///   this tier instead of the playback quality. Downloads pass their
+    ///   requested tier; playback leaves it nil and keeps the old path.
     static func resolve(
         _ track: Track,
-        excluding attemptedSources: Set<AudioSourceID>
+        excluding attemptedSources: Set<AudioSourceID>,
+        quality: AudioQuality? = nil
     ) async -> Resolution {
         guard !Task.isCancelled else { return Resolution(source: nil, attemptedSources: []) }
         let ordered = await orderedSources(excluding: attemptedSources)
         guard !ordered.isEmpty else { return Resolution(source: nil, attemptedSources: []) }
 
-        let (winner, failed, failures) = await race(ordered, track: track)
+        let (winner, failed, failures) = await race(ordered, track: track, quality: quality)
         var attempted = failed
         if let winner {
             attempted.insert(winner.id)
@@ -54,12 +58,13 @@ enum UnblockService {
 
     private static func race(
         _ sources: [any AudioSourceProvider],
-        track: Track
+        track: Track,
+        quality: AudioQuality? = nil
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>, [UnblockFailure]) {
         await withTaskGroup(of: Event.self) { group in
             for (index, source) in sources.enumerated() {
                 group.addTask {
-                    .finished(index, await attempt(source, track: track))
+                    .finished(index, await attempt(source, track: track, quality: quality))
                 }
             }
             defer { group.cancelAll() }
@@ -98,14 +103,15 @@ enum UnblockService {
     /// "try again later", not "this song is not there".
     private static func attempt(
         _ provider: any AudioSourceProvider,
-        track: Track
+        track: Track,
+        quality: AudioQuality? = nil
     ) async -> Outcome {
         if let reason = await UnblockFailureMemory.shared.reason(provider.id, trackID: track.id) {
             return .failed(reason)
         }
         do {
             let resolved = try await withTimeout(sourceTimeout) {
-                try await resolveWithCache(provider, track: track)
+                try await resolveWithCache(provider, track: track, quality: quality)
             }
             guard let resolved else {
                 if !Task.isCancelled {
@@ -128,18 +134,28 @@ enum UnblockService {
     }
 
     /// A cached match (or direct URL) skips the search; a stale cached match
-    /// falls back to a fresh search instead of failing the source.
+    /// falls back to a fresh search instead of failing the source. The
+    /// requested tier threads through both paths, so a cached match still
+    /// resolves at the download's tier rather than the playback one.
     private static func resolveWithCache(
         _ provider: any AudioSourceProvider,
-        track: Track
+        track: Track,
+        quality: AudioQuality? = nil
     ) async throws -> ResolvedAudioSource? {
         if let match = await UnblockMatchCache.shared.match(for: provider.id, trackID: track.id) {
             if case .direct(let url) = match {
                 return ResolvedAudioSource(id: provider.id, displayName: provider.displayName, url: url, servedQuality: nil)
             }
-            if let resolved = try await provider.resolve(match: match, track: track) {
+            if let quality {
+                if let resolved = try await provider.resolve(match: match, track: track, quality: quality) {
+                    return resolved
+                }
+            } else if let resolved = try await provider.resolve(match: match, track: track) {
                 return resolved
             }
+        }
+        if let quality {
+            return try await provider.resolve(track: track, quality: quality)
         }
         return try await provider.resolve(track: track)
     }

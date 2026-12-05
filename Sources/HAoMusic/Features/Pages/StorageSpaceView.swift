@@ -88,15 +88,21 @@ struct StorageSpaceView: View {
                 }
                 .buttonStyle(.plain)
 
+                Picker(selection: $settings.downloadQuality) {
+                    ForEach(DownloadQuality.allCases) { choice in
+                        Text(choice.displayName).tag(choice)
+                    }
+                } label: {
+                    Label("下载音质", systemImage: "waveform")
+                }
+                .accessibilityIdentifier("storageDownloadQuality")
+
                 usageRow("应用数据", icon: "internaldrive", category: .appData)
             } header: {
                 Text("存储空间")
             } footer: {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text("图片缓存清除后保留已下载歌曲的封面。歌曲缓存暂存最近播放的歌曲，不含已下载音乐。应用数据含应用、歌词、离线封面与账号资料。")
-                    if let other = model.snapshot?.otherAccountDownloads, other > 0 {
-                        Text("其他账号的下载占用 \(format(other))。")
-                    }
                     if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
                         Text(message)
                     }

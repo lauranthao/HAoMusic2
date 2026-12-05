@@ -54,7 +54,7 @@ actor OfflineStore {
 
     func storageFiles() throws -> [AudioStorageFile] {
         try preparedDatabase().allRecords().flatMap { record in
-            [audioURL(record), stagingURL(record)].map { AudioStorageFile(url: $0, accountScope: record.descriptor.identity.accountScope) }
+            [audioURL(record), stagingURL(record)].map { AudioStorageFile(url: $0) }
         }
     }
 
@@ -376,6 +376,61 @@ actor OfflineStore {
         }
         try db.transaction { for id in removed { try db.remove(id: id) } }
         if let failure { throw failure }
+    }
+
+    /// One-time migration (Phase 2): re-keys every record stored under an
+    /// account scope to the device scope, so downloads survive an account
+    /// switch. The identity id hashes the scope, so a re-key moves the
+    /// audio file to its new path; the same song downloaded under two
+    /// accounts merges into one file, keeping the union of owners.
+    /// Returns the old → new asset-id map, for the download catalog's job
+    /// descriptors. Records mid-flight (leased, importing, verifying) or
+    /// marked for deletion are left alone — the next launch retries them.
+    func adoptScope(_ target: String) throws -> [String: String] {
+        let db = try preparedDatabase()
+        var moved: [String: String] = [:]
+        for record in try db.allRecords() where record.descriptor.identity.accountScope != target {
+            guard record.state != .deleting, record.state != .partial,
+                  !leases.values.contains(record.id), !importing.contains(record.id), !validating.contains(record.id) else { continue }
+            let old = record.descriptor.identity
+            var identity = OfflineAudioIdentity(accountScope: target, trackID: old.trackID, source: old.source,
+                                                quality: old.quality, format: old.format, contentMD5: old.contentMD5)
+            identity.md5Provisional = old.md5Provisional
+            var adopted = OfflineAudioRecord(descriptor: .init(identity: identity, byteCount: record.descriptor.byteCount,
+                                                               duration: record.descriptor.duration))
+            adopted.state = record.state
+            adopted.retainedBy = record.retainedBy
+            adopted.lastPlayed = record.lastPlayed
+            adopted.verifiedModificationDate = record.verifiedModificationDate
+            if var existing = try db.record(id: adopted.id) {
+                // The same song downloaded under two accounts: keep one file.
+                existing.retainedBy.formUnion(record.retainedBy)
+                existing.lastPlayed = [existing.lastPlayed, record.lastPlayed].compactMap { $0 }.max()
+                if existing.state != .complete, record.state == .complete, existing.descriptor == adopted.descriptor {
+                    try removeFiles(existing)
+                    try moveFiles(from: record, to: adopted)
+                    existing.state = .complete
+                    existing.verifiedModificationDate = adopted.verifiedModificationDate
+                } else {
+                    try removeFiles(record)
+                }
+                try db.transaction { try db.save(existing); try db.remove(id: record.id) }
+            } else {
+                try moveFiles(from: record, to: adopted)
+                try db.transaction { try db.save(adopted); try db.remove(id: record.id) }
+            }
+            moved[record.id] = adopted.id
+        }
+        return moved
+    }
+
+    private func moveFiles(from source: OfflineAudioRecord, to destination: OfflineAudioRecord) throws {
+        for (from, to) in [(audioURL(source), audioURL(destination)), (stagingURL(source), stagingURL(destination))]
+        where FileManager.default.fileExists(atPath: from.path) {
+            try makeDirectory(to.deletingLastPathComponent())
+            if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.removeItem(at: to) }
+            try FileManager.default.moveItem(at: from, to: to)
+        }
     }
 
     /// Audio no download owns. Earlier builds kept such files as a playback

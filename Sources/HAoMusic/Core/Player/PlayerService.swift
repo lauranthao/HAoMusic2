@@ -350,7 +350,6 @@ final class PlayerService: ObservableObject {
     private var networkState = DownloadNetworkState.unknown
     private var networkObservation: AnyCancellable?
     private var autoMixSettingsObservation: AnyCancellable?
-    private var offlineActivatedScope: String?
     /// Set by an automatic advance and consumed by `startPlaying`: a song that
     /// turns out to be missing offline is skipped rather than reported.
     private var pendingAutoAdvance = false
@@ -464,7 +463,6 @@ final class PlayerService: ObservableObject {
         }
 
         NowPlayingManager.shared.attach(to: self)
-        offlineActivatedScope = AccountStore.shared.offlineScope
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
         }
@@ -3085,8 +3083,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func loadLyrics(for track: Track, generation: Int) async {
-        let scope = offlineAccountScope
-        if let scope, let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: scope) {
+        if let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: DownloadManager.scope) {
             guard !Task.isCancelled, generation == resolveGeneration else { return }
             applyLyrics(saved)
         }
@@ -3117,7 +3114,7 @@ final class PlayerService: ObservableObject {
                 romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
                 lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil)
             applyLyrics(response)
-            if let scope { await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope) }
+            await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
             return
         }
         // KuGou / Qishui / Bodian tracks have no NetEase lyrics page either.
@@ -3126,7 +3123,7 @@ final class PlayerService: ObservableObject {
            let raw = response.lrc?.lyric, !raw.isEmpty {
             guard !Task.isCancelled, generation == resolveGeneration else { return }
             applyLyrics(response)
-            if let scope { await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope) }
+            await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
             return
         }
         let response = try? await MusicAPI.lyric(id: track.id)
@@ -3142,7 +3139,7 @@ final class PlayerService: ObservableObject {
         }
         applyLyrics(response)
         // The engine caches every song it streams, so each one may play offline.
-        if let scope { await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope) }
+        await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
     }
 
     private func applyLyrics(_ response: LyricResponse) {
@@ -3476,8 +3473,6 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Offline playback
 
-    /// Downloads belong to one account; see `activateAccount`.
-    private var offlineAccountScope: String? { AccountStore.shared.offlineScope }
     private var usesOfflineQueue: Bool { networkState.isKnown && !networkState.connected }
 
     private func nextCandidates() -> [PlaybackQueueCandidate] {
@@ -3489,16 +3484,14 @@ final class PlayerService: ObservableObject {
     /// or better; offline, any quality will do.
     private func acquireOfflineLease(for track: Track, generation: Int, reusing lease: OfflinePlaybackLease? = nil,
                                      anyQuality: Bool = false) async -> OfflinePlaybackLease? {
-        let scope = offlineAccountScope
         var lease = lease
-        if lease == nil, let scope {
-            lease = try? await OfflineStore.shared.acquire(accountScope: scope, trackID: track.id,
+        if lease == nil {
+            lease = try? await OfflineStore.shared.acquire(accountScope: DownloadManager.scope, trackID: track.id,
                 preferredQuality: SettingsManager.shared.audioQuality.rawValue,
                 allowLowerQuality: anyQuality || !networkState.connected)
         }
         guard let lease else { return nil }
-        guard !Task.isCancelled, generation == resolveGeneration, scope == offlineAccountScope,
-              lease.descriptor.identity.accountScope == scope else {
+        guard !Task.isCancelled, generation == resolveGeneration else {
             try? await OfflineStore.shared.release(lease)
             return nil
         }
@@ -3586,7 +3579,6 @@ final class PlayerService: ObservableObject {
         offlineScanID = requestID
         invalidateTrackPreparation()
         let generation = resolveGeneration
-        let scope = offlineAccountScope
         var candidates = nextCandidates()
         if excludingFailedCurrent { candidates.removeAll { $0.origin == .queue(currentIndex) } }
         stopForOffline()
@@ -3594,11 +3586,10 @@ final class PlayerService: ObservableObject {
         isPlaying = false
         offlineScan = Task { [weak self] in
             guard let self, !Task.isCancelled, self.offlineScanID == requestID else { return }
-            let selected = try? await OfflineQueueSelector.firstAvailable(candidates, scope: scope,
+            let selected = try? await OfflineQueueSelector.firstAvailable(candidates,
                 quality: SettingsManager.shared.audioQuality.rawValue, store: .shared,
                 isCached: { await EngineAudioCache.shared.cachedFileURL(trackID: $0) != nil })
-            guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation,
-                  self.offlineAccountScope == scope else {
+            guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation else {
                 if let lease = selected?.lease { try? await OfflineStore.shared.release(lease) }
                 return
             }
@@ -3636,36 +3627,6 @@ final class PlayerService: ObservableObject {
         case .queue(let index): return activeQueue.indices.contains(index) && activeQueue[index].id == candidate.track.id
         case .fm(let index): return fmUpcoming.indices.contains(index) && fmUpcoming[index].id == candidate.track.id
         }
-    }
-
-    /// Downloads belong to one account. Audio leased under the previous
-    /// account stops, and the offline queue scan starts over.
-    func activateAccount(scope: String?) {
-        // A nil scope is transient — the profile is still loading or the
-        // login is refreshing — not a switch: cancel the scan but keep
-        // the current lease playing (03-F07). Only a real switch between
-        // two non-nil scopes stops playback; explicit logout already
-        // stops it through resetForMusicAccountChange before this is
-        // ever called with nil.
-        guard let scope else {
-            offlineScan?.cancel()
-            offlineScan = nil
-            offlineScanID = UUID()
-            return
-        }
-        guard offlineActivatedScope != scope else { return }
-        let hadScope = offlineActivatedScope != nil
-        offlineActivatedScope = scope
-        offlineScan?.cancel()
-        offlineScan = nil
-        offlineScanID = UUID()
-        offlineIssue = nil
-        guard hadScope, offlinePlaybackLease != nil else { return }
-        invalidateTrackPreparation()
-        stopForOffline()
-        releaseOfflineLease()
-        isPlaying = false
-        NowPlayingManager.shared.updateElapsed(progress, rate: 0)
     }
 
     // MARK: - Playback reporting

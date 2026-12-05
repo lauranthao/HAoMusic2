@@ -1,8 +1,17 @@
 import Foundation
 
 enum DownloadStatus: String, Codable {
-    case queued, resolving, downloading, waitingNetwork, paused, waitingAccount
+    case queued, resolving, downloading, waitingNetwork, paused
     case verifying, complete, failed, unavailable, cancelled
+
+    /// An unknown raw value — a status a newer or older build wrote, such as
+    /// the retired `.waitingAccount` — decodes as `.queued` instead of
+    /// failing the whole catalog read. The job re-queues on the normal path.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = DownloadStatus(rawValue: raw) ?? .queued
+    }
 
     var label: String {
         switch self {
@@ -11,7 +20,6 @@ enum DownloadStatus: String, Codable {
         case .downloading: return String(localized: "下载中")
         case .waitingNetwork: return String(localized: "等待可用网络")
         case .paused: return String(localized: "已暂停")
-        case .waitingAccount: return String(localized: "等待登录原账号")
         case .verifying: return String(localized: "校验中")
         case .complete: return String(localized: "已下载")
         case .failed: return String(localized: "下载失败")
@@ -27,7 +35,6 @@ enum DownloadStatus: String, Codable {
 
 struct DownloadJob: Codable, Identifiable {
     let id: UUID
-    let accountScope: String
     let track: Track
     let quality: String
     var owners: Set<String>
@@ -46,9 +53,11 @@ struct DownloadJob: Codable, Identifiable {
     var retries = 0
     let createdAt: Date
 
-    init(scope: String, track: Track, quality: String, owner: String, allowsMetered: Bool) {
+    /// Downloads belong to the device, not to an account (Phase 2): a job
+    /// carries no scope, so it survives an account switch. Older catalogs
+    /// decode fine — their `accountScope` key is simply ignored.
+    init(track: Track, quality: String, owner: String, allowsMetered: Bool) {
         id = UUID()
-        accountScope = scope
         self.track = track
         self.quality = quality
         owners = [owner]
@@ -76,7 +85,6 @@ struct DownloadJob: Codable, Identifiable {
 
 struct DownloadCollection: Codable, Identifiable {
     let id: String
-    let accountScope: String
     let name: String
     let tracks: [Track]
     let savedAt: Date
@@ -95,6 +103,15 @@ struct DownloadCatalog: Codable {
     var revision: UInt64 = 0
     var jobs: [DownloadJob] = []
     var collections: [DownloadCollection] = []
+}
+
+/// The source answered a download probe or transfer with something other
+/// than audio. Lives here (not in the manager) because the resolver in
+/// `MusicAPI` throws it from the probe path as well as the manager from
+/// the receipt path; both surface it as 「音源拒绝了下载请求」.
+struct RejectedResponse: Error, Equatable {
+    let statusCode: Int
+    let mimeType: String?
 }
 
 struct DownloadNetworkState: Equatable {

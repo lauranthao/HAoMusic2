@@ -37,6 +37,12 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     /// so the read hops there (same as UnblockService's login check).
     private static func wantedToken() async -> String {
         let quality = await MainActor.run { SettingsManager.shared.audioQuality }
+        return wantedToken(for: quality)
+    }
+
+    /// The LX quality token for one explicit tier, instead of the
+    /// playback quality. Downloads pass their requested tier here.
+    private static func wantedToken(for quality: AudioQuality) -> String {
         switch quality {
         case .standard: return "128k"
         case .higher, .exhigh: return "320k"
@@ -46,7 +52,17 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     }
 
     func resolve(track: Track) async throws -> ResolvedAudioSource? {
-        try await resolve(track: track) { platform in
+        try await resolve(track: track, wanted: await Self.wantedToken()) { platform in
+            try await Self.musicInfo(for: track, platform: platform)
+        }
+    }
+
+    /// A resolve asking for one explicit tier (see `resolve(track:)`):
+    /// the tier threads through to the per-script token ladder instead
+    /// of the playback quality. Playback callers keep using the plain
+    /// resolve, so their behaviour is unchanged.
+    func resolve(track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource? {
+        try await resolve(track: track, wanted: Self.wantedToken(for: quality)) { platform in
             try await Self.musicInfo(for: track, platform: platform)
         }
     }
@@ -56,16 +72,26 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
     /// full musicInfo (name/singer/album/interval/source plus
     /// the platform id), so name-based scripts still see the track.
     func resolve(match: UnblockMatch, track: Track) async throws -> ResolvedAudioSource? {
+        try await resolve(match: match, track: track, wanted: await Self.wantedToken())
+    }
+
+    /// The cached-match resolve at one explicit tier (see
+    /// `resolve(track:quality:)`).
+    func resolve(match: UnblockMatch, track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource? {
+        try await resolve(match: match, track: track, wanted: Self.wantedToken(for: quality))
+    }
+
+    private func resolve(match: UnblockMatch, track: Track, wanted: String) async throws -> ResolvedAudioSource? {
         switch match {
         case .netease(let id):
-            return try await resolve(track: track) { platform in
+            return try await resolve(track: track, wanted: wanted) { platform in
                 guard platform == "wy" else { return nil }
                 var info = Self.baseInfo(for: track, platform: platform)
                 info["songmid"] = String(id)
                 return info
             }
         case .qq(let mid, let mediaMid):
-            return try await resolve(track: track) { platform in
+            return try await resolve(track: track, wanted: wanted) { platform in
                 guard platform == "tx" else { return nil }
                 var info = Self.baseInfo(for: track, platform: platform)
                 info["songmid"] = mid
@@ -78,7 +104,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                 return info
             }
         case .kugou(let hash, let albumID):
-            return try await resolve(track: track) { platform in
+            return try await resolve(track: track, wanted: wanted) { platform in
                 guard platform == "kg" else { return nil }
                 var info = Self.baseInfo(for: track, platform: platform)
                 let upperHash = hash.uppercased()
@@ -90,11 +116,13 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                 return info
             }
         default:
-            return try await resolve(track: track)
+            return try await resolve(track: track, wanted: wanted) { platform in
+                try await Self.musicInfo(for: track, platform: platform)
+            }
         }
     }
 
-    private func resolve(track: Track, musicInfo: @escaping (String) async throws -> [String: Any]?) async throws -> ResolvedAudioSource? {
+    private func resolve(track: Track, wanted: String, musicInfo: @escaping (String) async throws -> [String: Any]?) async throws -> ResolvedAudioSource? {
         let store = await CustomSourceStore.shared
         var failure = Failure(reasons: [])
         // The first definite "no stream" answer, kept only when every
@@ -114,7 +142,7 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
                 // still gets its turn.
                 let resolved = try await UnblockService.withTimeout(Self.perScriptTimeout) {
                     try await Self.resolveOneScript(
-                        runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo
+                        runtime: runtime, capabilities: capabilities, track: track, musicInfo: musicInfo, wanted: wanted
                     )
                 }
                 if let resolved { return resolved }
@@ -141,9 +169,9 @@ struct CustomAudioSourceProvider: AudioSourceProvider {
         runtime: LXScriptRuntime,
         capabilities: LXScriptRuntime.Capabilities,
         track: Track,
-        musicInfo: (String) async throws -> [String: Any]?
+        musicInfo: (String) async throws -> [String: Any]?,
+        wanted: String
     ) async throws -> ResolvedAudioSource? {
-        let wanted = await Self.wantedToken()
         var firstError: Error?
         for platform in CustomSourceLogic.platforms(own: Self.ownPlatform(of: track), declared: capabilities) {
             let info: [String: Any]

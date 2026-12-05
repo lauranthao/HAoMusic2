@@ -47,8 +47,7 @@ extension PlayerService {
             lyrics = ParsedLyrics()
             return
         }
-        let scope = offlineAccountScope
-        if let scope, let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: scope) {
+        if let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: DownloadManager.scope) {
             guard generation == resolveGeneration else { return }
             lyrics = LyricsParser.parse(saved)
             updateLyricsCursor(at: progress)
@@ -74,8 +73,8 @@ extension PlayerService {
                 lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil)
             lyrics = LyricsParser.parse(response)
             updateLyricsCursor(at: progress)
-            if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
-                await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope)
+            if SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
+                await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
             }
             return
         }
@@ -86,8 +85,8 @@ extension PlayerService {
             guard generation == resolveGeneration else { return }
             lyrics = LyricsParser.parse(response)
             updateLyricsCursor(at: progress)
-            if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
-                await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope)
+            if SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
+                await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
             }
             return
         }
@@ -101,8 +100,8 @@ extension PlayerService {
         }
         lyrics = LyricsParser.parse(response)
         updateLyricsCursor(at: progress)
-        if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
-            await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope)
+        if SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
+            await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: DownloadManager.scope)
         }
     }
 }

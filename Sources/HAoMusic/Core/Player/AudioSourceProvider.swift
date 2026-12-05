@@ -43,15 +43,33 @@ protocol AudioSourceProvider {
 
     func resolve(track: Track) async throws -> ResolvedAudioSource?
 
+    /// The same resolve, but asking for a specific tier instead of the
+    /// playback quality. Downloads use this so a download can ask for
+    /// lossless while playback stays on standard. The default ignores
+    /// the tier and runs the plain resolve, so providers that do not
+    /// distinguish tiers keep working unchanged.
+    func resolve(track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource?
+
     /// Turns a cached match back into a stream URL without searching again.
     /// The default falls back to a full resolve; providers that support the
     /// match cache override this.
     func resolve(match: UnblockMatch, track: Track) async throws -> ResolvedAudioSource?
+
+    /// The cached-match resolve at a specific tier (see `resolve(track:quality:)`).
+    func resolve(match: UnblockMatch, track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource?
 }
 
 extension AudioSourceProvider {
+    func resolve(track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource? {
+        try await resolve(track: track)
+    }
+
     func resolve(match: UnblockMatch, track: Track) async throws -> ResolvedAudioSource? {
         try await resolve(track: track)
+    }
+
+    func resolve(match: UnblockMatch, track: Track, quality: AudioQuality) async throws -> ResolvedAudioSource? {
+        try await resolve(match: match, track: track)
     }
 }
 

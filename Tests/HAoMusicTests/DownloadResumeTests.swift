@@ -179,7 +179,7 @@ final class DownloadResumeTests: XCTestCase {
         return jobID
     }
 
-    // MARK: - Catalog revisions (the guard that protects pause / cancel / switch)
+    // MARK: - Catalog revisions (the guard that protects pause / cancel)
 
     func testCatalogSaveLoad_RoundTripsJobs() async throws {
         let (store, dir) = makeStore()
@@ -191,7 +191,7 @@ final class DownloadResumeTests: XCTestCase {
         XCTAssertEqual(loaded.jobs.count, 1)
         XCTAssertEqual(loaded.jobs.first?.id, catalog.jobs.first?.id)
         XCTAssertEqual(loaded.jobs.first?.track.id, 31)
-        XCTAssertEqual(loaded.jobs.first?.accountScope, "netease:123")
+        XCTAssertEqual(loaded.jobs.first?.quality, "flac")
     }
 
     func testCatalogStaleRevision_IsDropped() async throws {

@@ -10,10 +10,8 @@ final class StorageSpaceModel: ObservableObject {
     private let reader: StorageUsageReader
     private let audio: OfflineStore
     private let images: ImageCache
-    private let accountScope: @MainActor () -> String?
 
-    init(reader: StorageUsageReader? = nil, audio: OfflineStore = .shared, images: ImageCache = .shared,
-         accountScope: @escaping @MainActor () -> String? = { AccountStore.shared.offlineScope }) {
+    init(reader: StorageUsageReader? = nil, audio: OfflineStore = .shared, images: ImageCache = .shared) {
         self.audio = audio
         self.images = images
         let musicCaches = Self.musicCacheDirectories
@@ -22,7 +20,6 @@ final class StorageSpaceModel: ObservableObject {
             imageDirectory: images.directory, musicCacheDirectories: musicCaches,
             downloadDirectory: audio.directory.appendingPathComponent("downloads"),
             volumeURL: HAoPaths.applicationSupport)
-        self.accountScope = accountScope
     }
 
     /// The song cache the player on this platform actually writes to.
@@ -41,10 +38,10 @@ final class StorageSpaceModel: ObservableObject {
         defer { isLoading = false }
         do {
             let files = try await audio.storageFiles()
-            snapshot = await reader.read(audioFiles: files, accountScope: accountScope())
+            snapshot = await reader.read(audioFiles: files)
         } catch {
             // Image usage remains useful when the audio index cannot be read.
-            var result = await reader.read(audioFiles: [], accountScope: accountScope())
+            var result = await reader.read(audioFiles: [])
             result.partial = true
             result.unavailableCategories = [.musicCache, .downloads, .appData]
             snapshot = result

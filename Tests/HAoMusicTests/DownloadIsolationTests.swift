@@ -4,12 +4,13 @@ import XCTest
 @testable import HAoMusic
 
 /// Phase 7 A (0.3.0): download isolation — `MusicAPI.ownPlatformDownload`
-/// is the single routing table for `songPlaybackDownloadResource`: each
-/// track runs ONLY its own platform's download step, never another
-/// platform's endpoint. Qishui, local and unknown tracks have no own step
-/// (Qishui's playback URL may be a local decrypted file, not a remote
-/// file). The unlock race is not part of this table: it runs only the
-/// listener's own imported custom sources, never platform official data.
+/// is the single routing table for the official half of
+/// `songDownloadResource`: each track runs ONLY its own platform's
+/// download step, never another platform's endpoint. Qishui, local and
+/// unknown tracks have no own step (Qishui's playback URL may be a local
+/// decrypted file, not a remote file). The unlock race is not part of
+/// this table: it runs only the listener's own imported custom sources,
+/// never platform official data.
 ///
 /// Pure model tests: no singleton, no network, no audio.
 final class DownloadIsolationTests: XCTestCase {

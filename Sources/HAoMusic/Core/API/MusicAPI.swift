@@ -852,21 +852,8 @@ enum MusicAPI {
     /// Download eligibility is resolved independently of the playback URL.
     /// An injectable client lets the compatibility probe use an isolated cookie
     /// jar without reading or changing the listener's current login.
-    /// LEGACY: the default download resolver is `songPlaybackDownloadResource`
-    /// below — the official download endpoint refuses VIP songs (non-200 or
-    /// a trial clip) that the player endpoint serves, so a song you can play
-    /// could not be downloaded. Kept for the compatibility probe only.
-    /// Strict per-platform isolation (B1): the endpoint below is NetEase's,
-    /// so a foreign track's id must never reach it.
-    static func songDownloadResource(track: Track, level: String, accountScope: String,
-                                     client: MusicClient = .shared) async throws -> OfflineAudioResource {
-        guard track.isNetEaseResolvable, track.id > 0 else { throw OfflineAudioError.unavailable }
-        let data = try await songDownloadURL(id: track.id, level: level, client: client)
-        return try downloadResource(data: data, track: track, accountScope: accountScope)
-    }
-
     /// Which platform's own download chain serves a track — the routing
-    /// table for `songPlaybackDownloadResource`, stated once so the
+    /// table for `songDownloadResource`, stated once so the
     /// resolver and its tests read the same rule. Pure: no network, no
     /// singletons. Decided by the track's handles alone, never by the
     /// id's sign and never by which provider tab is currently open (a
@@ -896,7 +883,7 @@ enum MusicAPI {
     /// platform download step, or the listener has an enabled custom source
     /// whose unlock race may serve it. A track with neither — Qishui,
     /// local and unknown tracks with no enabled custom source — has no
-    /// path: `songPlaybackDownloadResource` would throw `.unavailable`,
+    /// path: `songDownloadResource` would throw `.unavailable`,
     /// so the button is hidden instead of offering a download that can
     /// only fail. Pure: the caller supplies the custom-source flag, read
     /// from `CustomSourceStore.hasEnabledSources`, which is loaded
@@ -915,8 +902,13 @@ enum MusicAPI {
         hasEnabledCustomSources || tracks.contains { ownPlatformDownload(for: $0) != .none }
     }
 
-    /// Downloads resolve through the track's OWN platform only — strict
-    /// per-platform isolation (B1), the same ruling as playback (Phase 2).
+    /// The download resolver. Custom sources first, the track's own
+    /// platform second — the app ships no built-in source, so the
+    /// listener's own imported scripts are the primary download path,
+    /// and the official step stays as the fallback: with custom sources
+    /// off, a song can still download (deleting the official step was
+    /// never decided — see the Phase 2 brief). Strict per-platform
+    /// isolation (B1) holds on both paths, the same ruling as playback.
     /// Each platform's step, and what it may use:
     /// - NetEase: the playback endpoint at the requested tier then standard
     ///   (`songURLRetrying`), with the strict resource builder (md5/size).
@@ -954,30 +946,37 @@ enum MusicAPI {
     /// imported custom sources (`UnblockService` → `CustomAudioSourceProvider`;
     /// no built-in mirror or platform provider remains). A custom source is
     /// the listener's own import, searched by song name — it is not another
-    /// platform's official data, so running it after the track's own
+    /// platform's official data, so running it before the track's own
     /// platform has no address is NOT a cross-platform fallback. It is the
-    /// same race playback runs, with the same sources and timeouts.
+    /// same race playback runs, with the same sources and timeouts, except
+    /// it asks for the download's tier instead of the playback quality.
     ///
-    /// Order mirrors playback, and the first full-length, non-stream URL
-    /// wins. Quality is labelled with the tier that actually served the
-    /// file, never the tier that was asked for. A dead network throws its
-    /// connectivity error (from ANY platform's step) so the job waits for
+    /// Order is custom-first, official-second, and the first full-length,
+    /// non-stream URL wins. Quality is labelled with the tier that actually
+    /// served the file, never the tier that was asked for. A dead network
+    /// throws its connectivity error (from the official step, or from the
+    /// custom step when there is no official one) so the job waits for
     /// the network instead of failing as "unavailable". Only three cases
     /// cannot download: no source has an address (all grey), the address is
     /// an HLS playlist, or the only address is a trial clip.
-    static func songPlaybackDownloadResource(track: Track, level: String, accountScope: String,
-                                            client: MusicClient = .shared) async throws -> OfflineAudioResource {
+    static func songDownloadResource(track: Track, level: String,
+                                     client: MusicClient = .shared) async throws -> OfflineAudioResource {
         try Task.checkCancellation()
-        if let resource = try await ownPlatformDownloadResource(track: track, level: level, accountScope: accountScope, client: client) {
-            return resource
-        }
+        // Custom sources first. A download tap is an explicit request for
+        // the song, so a failure the player remembered for it is cleared
+        // first — the same rule manual playback follows — and the unlock
+        // race is asked for the download's tier, not the playback one.
         if await CustomSourceStore.shared.hasEnabledSources {
             do {
-                return try await unlockDownloadResource(track: track, accountScope: accountScope)
+                return try await unlockDownloadResource(track: track, level: level)
             } catch {
                 if error is CancellationError { throw error }
-                // No address from any unlock source.
+                // No address from any custom source: fall through to the
+                // track's own platform step below.
             }
+        }
+        if let resource = try await ownPlatformDownloadResource(track: track, level: level, client: client) {
+            return resource
         }
         throw OfflineAudioError.unavailable
     }
@@ -987,7 +986,7 @@ enum MusicAPI {
     /// when it has none (the caller then tries the unlock race). Throws
     /// only a connectivity failure — a dead network must leave the job
     /// waiting, not failed as "unavailable" — or cancellation.
-    private static func ownPlatformDownloadResource(track: Track, level: String, accountScope: String,
+    private static func ownPlatformDownloadResource(track: Track, level: String,
                                                     client: MusicClient) async throws -> OfflineAudioResource? {
         switch ownPlatformDownload(for: track) {
         case .qq:
@@ -1003,8 +1002,7 @@ enum MusicAPI {
                    let url = URL(string: result.url), !isStreamURL(url) {
                     return try await provisionalDownloadResource(
                         url: url, track: track, source: String(localized: "QQ 音乐"),
-                        quality: result.quality?.rawValue ?? AudioQuality.standard.rawValue,
-                        accountScope: accountScope)
+                        quality: result.quality?.rawValue ?? AudioQuality.standard.rawValue)
                 }
             } catch {
                 if error is CancellationError { throw error }
@@ -1023,7 +1021,7 @@ enum MusicAPI {
             for tier in tiers {
                 do {
                     guard let data = try await songURLRetrying(ids: [track.id], level: tier, using: client).first else { continue }
-                    return try downloadResource(data: data, track: track, accountScope: accountScope)
+                    return try downloadResource(data: data, track: track)
                 } catch {
                     if error is CancellationError { throw error }
                     if ConnectivityFailure.matches(error) { connectivityError = error }
@@ -1050,8 +1048,7 @@ enum MusicAPI {
                 if let result, let url = URL(string: result.url), !isStreamURL(url) {
                     return try await provisionalDownloadResource(
                         url: url, track: track, source: song.source.name,
-                        quality: result.quality?.rawValue ?? AudioQuality.standard.rawValue,
-                        accountScope: accountScope)
+                        quality: result.quality?.rawValue ?? AudioQuality.standard.rawValue)
                 }
             } catch {
                 if error is CancellationError { throw error }
@@ -1071,8 +1068,7 @@ enum MusicAPI {
                    downloadDurationAgrees(resourceDurationMS: resource.durationMS, track: track) {
                     return try await provisionalDownloadResource(
                         url: url, track: track, source: song.source.name,
-                        quality: resource.quality.rawValue,
-                        accountScope: accountScope)
+                        quality: resource.quality.rawValue)
                 }
             } catch {
                 if error is CancellationError { throw error }
@@ -1100,17 +1096,23 @@ enum MusicAPI {
     }
 
     /// One unlock winner, as a downloadable resource. Unlock sources report
-    /// no checksum, size or quality, so the resource is provisional: the
-    /// file's size comes from a HEAD probe and its checksum is computed
-    /// while verifying. Quality is the conservative "standard" floor — the
-    /// source does not say what it served, so nothing above standard is
-    /// ever claimed (a FLAC file is relabelled lossless when finalized).
-    private static func unlockDownloadResource(track: Track,
-                                               accountScope: String) async throws -> OfflineAudioResource {
-        let resolution = await UnblockService.resolve(track, excluding: [])
+    /// no checksum or size, so the resource is provisional: the file's size
+    /// comes from a HEAD probe and its checksum is computed while verifying.
+    /// Quality is labelled with the tier the source actually served (the
+    /// probe measures it); when the probe cannot tell, the conservative
+    /// "standard" floor applies — nothing above standard is ever claimed
+    /// without evidence (a FLAC file is relabelled lossless when finalized).
+    /// The unlock race is asked for the download's tier, and a failure the
+    /// player remembered for this song is cleared first: a download tap is
+    /// an explicit request for the song, the same rule manual playback
+    /// follows.
+    private static func unlockDownloadResource(track: Track, level: String) async throws -> OfflineAudioResource {
+        await UnblockFailureMemory.shared.remove(source: .custom, trackID: track.id)
+        let quality = AudioQuality(rawValue: level) ?? .standard
+        let resolution = await UnblockService.resolve(track, excluding: [], quality: quality)
         guard let source = resolution.source, !isStreamURL(source.url) else { throw OfflineAudioError.unavailable }
         return try await provisionalDownloadResource(url: source.url, track: track, source: source.displayName,
-                                                     quality: AudioQuality.standard.rawValue, accountScope: accountScope)
+                                                     quality: source.servedQuality?.rawValue ?? AudioQuality.standard.rawValue)
     }
 
     /// A resource for a bare playback URL (QQ vkey / unlock): no checksum
@@ -1119,16 +1121,19 @@ enum MusicAPI {
     /// with the file's real one. The signed URL is used immediately —
     /// the caller (DownloadManager) starts the transfer right after
     /// resolving — and a trial or stream URL never reaches this point.
-    private static func provisionalDownloadResource(url: URL, track: Track, source: String, quality: String,
-                                                    accountScope: String) async throws -> OfflineAudioResource {
+    /// Downloads are device-scoped now, so the identity always carries
+    /// the device scope.
+    private static func provisionalDownloadResource(url: URL, track: Track, source: String, quality: String) async throws -> OfflineAudioResource {
         guard track.duration > 0 else { throw OfflineAudioError.unavailable }
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw OfflineAudioError.invalidResource }
         components.scheme = "https"
         guard let secureURL = components.url, !isStreamURL(secureURL) else { throw OfflineAudioError.unavailable }
-        let (byteCount, mimeType) = try await probeAudioURL(secureURL)
+        let (byteCount, mimeType, statusCode) = try await probeAudioURL(secureURL)
         guard let format = OfflineAudioFormat(url: secureURL, mimeType: mimeType),
-              format.accepts(mimeType: mimeType) else { throw OfflineAudioError.unavailable }
-        let identity = OfflineAudioIdentity(accountScope: accountScope, trackID: track.id, source: source,
+              format.accepts(mimeType: mimeType) else {
+            throw RejectedResponse(statusCode: statusCode, mimeType: mimeType)
+        }
+        let identity = OfflineAudioIdentity(accountScope: DownloadManager.scope, trackID: track.id, source: source,
                                             quality: quality, format: format,
                                             contentMD5: OfflineAudioIdentity.provisionalMD5(for: secureURL),
                                             md5Provisional: true)
@@ -1146,8 +1151,9 @@ enum MusicAPI {
     /// Size (+ MIME type) of a direct audio URL without downloading it:
     /// HEAD first, then a one-byte ranged GET for servers that refuse HEAD.
     /// A URL that will not report its size cannot be reserved for or
-    /// verified, so it cannot download.
-    private static func probeAudioURL(_ url: URL) async throws -> (byteCount: Int64, mimeType: String?) {
+    /// verified, so it cannot download. The status travels with the result
+    /// so a non-audio answer can be reported as a rejection, with its code.
+    private static func probeAudioURL(_ url: URL) async throws -> (byteCount: Int64, mimeType: String?, statusCode: Int) {
         var head = URLRequest(url: url)
         head.httpMethod = "HEAD"
         head.timeoutInterval = 10
@@ -1159,10 +1165,11 @@ enum MusicAPI {
         return try await probeAudioResponse(range)
     }
 
-    private static func probeAudioResponse(_ request: URLRequest) async throws -> (byteCount: Int64, mimeType: String?) {
+    private static func probeAudioResponse(_ request: URLRequest) async throws -> (byteCount: Int64, mimeType: String?, statusCode: Int) {
         let (_, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw OfflineAudioError.unavailable
+        guard let http = response as? HTTPURLResponse else { throw OfflineAudioError.unavailable }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RejectedResponse(statusCode: http.statusCode, mimeType: http.mimeType)
         }
         let mimeType = http.mimeType
         // A 206 response reports the *range* length, not the file: the
@@ -1171,26 +1178,13 @@ enum MusicAPI {
            let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
            let total = contentRange.split(separator: "/").last,
            let byteCount = Int64(total), byteCount > 0 {
-            return (byteCount, mimeType)
+            return (byteCount, mimeType, http.statusCode)
         }
         guard http.expectedContentLength > 0 else { throw OfflineAudioError.unavailable }
-        return (http.expectedContentLength, mimeType)
+        return (http.expectedContentLength, mimeType, http.statusCode)
     }
 
-    static func songDownloadURL(id: Int, level: String, client: MusicClient = .shared) async throws -> SongURLData {
-        // Strict per-platform isolation (B1): this is the NetEase download
-        // endpoint — a foreign track's id (a stable negative hash) must
-        // never reach it.
-        guard id > 0 else { throw OfflineAudioError.unavailable }
-        struct Response: Decodable { let data: SongURLData? }
-        let body = try await client.eapi("/song/enhance/download/url/v1",
-                                         ["id": id, "level": level, "immerseType": "c51"])
-        let response = try client.decoded(Response.self, from: body)
-        guard let data = response.data else { throw OfflineAudioError.unavailable }
-        return data
-    }
-
-    static func downloadResource(data: SongURLData, track: Track, accountScope: String) throws -> OfflineAudioResource {
+    static func downloadResource(data: SongURLData, track: Track) throws -> OfflineAudioResource {
         guard data.id == track.id, data.code == 200, data.freeTrialInfo == nil,
               let md5 = data.md5?.lowercased(), let quality = data.level,
               let format = data.type.flatMap({ OfflineAudioFormat(rawValue: $0.lowercased()) }),
@@ -1208,7 +1202,7 @@ enum MusicAPI {
         }
         let duration = track.duration > 0 ? track.duration : responseDuration
         guard duration > 0 else { throw OfflineAudioError.unavailable }
-        let identity = OfflineAudioIdentity(accountScope: accountScope, trackID: track.id, source: Upstream.tag,
+        let identity = OfflineAudioIdentity(accountScope: DownloadManager.scope, trackID: track.id, source: Upstream.tag,
                                             quality: quality, format: format, contentMD5: md5)
         let descriptor = OfflineAudioDescriptor(identity: identity, byteCount: Int64(data.size), duration: duration)
         try descriptor.validate()

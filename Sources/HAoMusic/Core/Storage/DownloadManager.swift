@@ -37,7 +37,6 @@ final class TrackDownloadState: ObservableObject {
         var isDownloaded = false
         var isOffline = false
         var needsNetwork = false
-        var accountScope: String?
     }
     let trackID: Int
     let progress = TrackProgressState()
@@ -49,7 +48,6 @@ final class TrackDownloadState: ObservableObject {
     var isDownloaded: Bool { value.isDownloaded }
     var isOffline: Bool { value.isOffline }
     var needsNetwork: Bool { value.needsNetwork }
-    var accountScope: String? { value.accountScope }
 
     fileprivate init(trackID: Int) { self.trackID = trackID }
     fileprivate func apply(_ new: Value) { if new != value { value = new } }
@@ -57,18 +55,23 @@ final class TrackDownloadState: ObservableObject {
 
 @MainActor
 final class DownloadManager: ObservableObject {
+    /// Downloads belong to the device, not to an account (Phase 2): every
+    /// record, job and metadata folder is keyed by this constant scope, so
+    /// downloads survive an account switch. One-time migration of older
+    /// account-scoped data runs in `restore()` via `adoptAccountDownloads()`.
+    static let scope = "device"
+
     static let shared: DownloadManager = {
         let root = OfflineStore.shared.directory.appendingPathComponent("downloads", isDirectory: true)
         let manager = DownloadManager(store: .shared, metadata: .shared, persistence: DownloadCatalogStore(directory: root),
-                                      transport: BackgroundDownloadTransport(inbox: root.appendingPathComponent("inbox")),
-                                      accountScope: AccountStore.shared.offlineScope)
+                                      transport: BackgroundDownloadTransport(inbox: root.appendingPathComponent("inbox")))
         manager.observeForeground()
         if !HAoPaths.isOfflineUITest { manager.monitorNetwork() }
         Task { await manager.start() }
         return manager
     }()
 
-    typealias Resolver = (Track, String, String) async throws -> OfflineAudioResource
+    typealias Resolver = (Track, String) async throws -> OfflineAudioResource
     typealias MetadataFetcher = (Track, String) async -> Void
     @Published private(set) var jobs: [DownloadJob] = []
     @Published private(set) var collections: [DownloadCollection] = []
@@ -105,9 +108,8 @@ final class DownloadManager: ObservableObject {
 
     /// Metadata already held by the phone, shared by all playback entry points.
     func localTracks(for context: PlayContext, likedTrackIDs: Set<Int> = []) -> [Track] {
-        guard let scope = accountScope else { return [] }
         if let id = context.downloadCollectionID,
-           let collection = collections.first(where: { $0.id == id && $0.accountScope == scope }) {
+           let collection = collections.first(where: { $0.id == id }) {
             return collection.tracks
         }
         switch context.kind {
@@ -129,7 +131,6 @@ final class DownloadManager: ObservableObject {
         }
     }
     let progress = DownloadProgress()
-    private(set) var accountScope: String?
     private let store: OfflineStore
     private let metadata: OfflineMetadataStore
     private let persistence: DownloadCatalogStore
@@ -162,8 +163,8 @@ final class DownloadManager: ObservableObject {
     private var trackStates: [Int: WeakTrackState] = [:]
 
     init(store: OfflineStore, metadata: OfflineMetadataStore, persistence: DownloadCatalogStore,
-         transport: any DownloadTransport, accountScope: String?,
-         resolver: @escaping Resolver = { try await MusicAPI.songPlaybackDownloadResource(track: $0, level: $1, accountScope: $2) },
+         transport: any DownloadTransport,
+         resolver: @escaping Resolver = { try await MusicAPI.songDownloadResource(track: $0, level: $1) },
          metadataFetcher: MetadataFetcher? = nil,
          metadataReader: ((Int, String) async -> Track?)? = nil,
          cachedTracks: @escaping () async -> Set<Int> = { await DownloadManager.platformCachedTrackIDs() },
@@ -172,7 +173,6 @@ final class DownloadManager: ObservableObject {
         self.metadata = metadata
         self.persistence = persistence
         self.transport = transport
-        self.accountScope = accountScope
         self.resolver = resolver
         self.metadataFetcher = metadataFetcher ?? { await metadata.fetchDisplayData(track: $0, scope: $1) }
         self.metadataReader = metadataReader ?? { await metadata.track(id: $0, scope: $1) }
@@ -210,6 +210,7 @@ final class DownloadManager: ObservableObject {
     private func restore() async {
         do {
             catalog = try await persistence.load()
+            await adoptAccountDownloads()
             let discarded = catalog.jobs.filter { $0.owners.isEmpty && $0.status == .cancelled }
             catalog.jobs.removeAll { $0.owners.isEmpty && $0.status == .cancelled }
             for job in discarded { try? await persistence.saveResumeData(nil, jobID: job.id) }
@@ -217,7 +218,7 @@ final class DownloadManager: ObservableObject {
             let existing = Set(received.keys)
             let receipts = try transport.completedDownloads()
             let receiptTokens = Set(receipts.map(\.token))
-            let validTokens = Set(catalog.jobs.filter { $0.accountScope == accountScope && !$0.owners.isEmpty }.compactMap(\.token))
+            let validTokens = Set(catalog.jobs.filter { !$0.owners.isEmpty }.compactMap(\.token))
             // Cancelling a stale attempt token makes URLSession deliver its
             // resume data through didCompleteWithError; handle(.failed)
             // banks that data by job id (token prefix) instead of dropping
@@ -230,10 +231,7 @@ final class DownloadManager: ObservableObject {
             for i in catalog.jobs.indices {
                 guard !catalog.jobs[i].owners.isEmpty, catalog.jobs[i].status != .complete else { continue }
                 let job = catalog.jobs[i]
-                if job.accountScope != accountScope {
-                    if job.status != .paused { catalog.jobs[i].status = .waitingAccount }
-                    catalog.jobs[i].attempt = nil
-                } else if ![.paused, .cancelled, .failed, .unavailable].contains(job.status),
+                if ![.paused, .cancelled, .failed, .unavailable].contains(job.status),
                           !existing.contains(job.token ?? ""), !receiptTokens.contains(job.token ?? "") {
                     catalog.jobs[i].status = .queued
                     catalog.jobs[i].attempt = nil
@@ -277,42 +275,33 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    func activate(accountScope scope: String?) {
-        guard accountScope != scope else { return }
-        libraryScanID = UUID()
-        libraryMergedTrackIDs = []
-        accountScope = scope
-        offlineTracks = []
-        for job in catalog.jobs where job.accountScope != scope {
-            displayWorkers.removeValue(forKey: job.id)?.task.cancel()
-        }
-        for i in catalog.jobs.indices where catalog.jobs[i].accountScope != scope && catalog.jobs[i].status != .complete {
-            let job = catalog.jobs[i]
-            cancelNetworkRetry(job.id)
-            workers.removeValue(forKey: job.id)?.task.cancel()
-            if let token = job.token {
-                transport.cancel(token: token)
-                Task { await store.releaseDownloadReservation(token: token) }
+    /// One-time migration (Phase 2): folds account-scoped audio, metadata
+    /// and catalog entries into the device scope, the first time a build
+    /// with device-scoped downloads launches. Later launches find nothing
+    /// to move and return early. A job whose descriptor still names an
+    /// account scope is re-keyed to the device scope, and its asset id is
+    /// fixed through the store's old → new map; collections saved under
+    /// two accounts collapse to one.
+    private func adoptAccountDownloads() async {
+        try? await metadata.adoptScopes(into: Self.scope)
+        guard (try? await store.metadataTrackIDs().keys.contains { $0 != Self.scope }) == true
+                || catalog.jobs.contains(where: { $0.descriptor.map { $0.identity.accountScope != Self.scope } ?? false }) else { return }
+        let moved = (try? await store.adoptScope(Self.scope)) ?? [:]
+        for i in catalog.jobs.indices {
+            guard let old = catalog.jobs[i].descriptor, old.identity.accountScope != Self.scope else { continue }
+            let id = old.identity
+            var identity = OfflineAudioIdentity(accountScope: Self.scope, trackID: id.trackID, source: id.source,
+                                                quality: id.quality, format: id.format, contentMD5: id.contentMD5)
+            identity.md5Provisional = id.md5Provisional
+            catalog.jobs[i].descriptor = OfflineAudioDescriptor(identity: identity,
+                                                                byteCount: old.byteCount, duration: old.duration)
+            if let assetID = catalog.jobs[i].assetID {
+                catalog.jobs[i].assetID = moved[assetID] ?? catalog.jobs[i].descriptor?.identity.id
             }
-            catalog.jobs[i].attempt = nil
-            if ![.paused, .cancelled, .unavailable, .failed].contains(job.status) { catalog.jobs[i].status = .waitingAccount }
         }
-        for i in catalog.jobs.indices where catalog.jobs[i].accountScope == scope && catalog.jobs[i].status == .waitingAccount {
-            catalog.jobs[i].status = .queued
-        }
-        publish()
-        guard isReady else { return }
-        batchOperations += 1
-        Task {
-            defer { batchOperations -= 1; schedule() }
-            guard accountScope == scope else { return }
-            await reconcileCompletedAssets()
-            guard accountScope == scope else { return }
-            publish()
-            try? await persist()
-            guard accountScope == scope else { return }
-            await refreshLibrary()
-        }
+        var seen = Set<String>()
+        catalog.collections.removeAll { !seen.insert($0.id).inserted }
+        try? await persist()
     }
 
     func enqueue(track: Track, quality: String, allowsMetered: Bool) async {
@@ -321,23 +310,18 @@ final class DownloadManager: ObservableObject {
 
     @discardableResult
     func enqueue(tracks: [Track], owner: String, name: String?, quality: String, allowsMetered: Bool) async -> Bool {
-        let requestedScope = accountScope
         await start()
         guard isReady else { return false }
-        guard let scope = accountScope, scope == requestedScope else {
-            if accountScope == requestedScope { errorMessage = String(localized: "登录后即可下载歌曲") }
-            return false
-        }
         guard !tracks.isEmpty else { return false }
         if let name {
-            catalog.collections.removeAll { $0.id == owner && $0.accountScope == scope }
-            catalog.collections.append(.init(id: owner, accountScope: scope, name: name, tracks: tracks,
+            catalog.collections.removeAll { $0.id == owner }
+            catalog.collections.append(.init(id: owner, name: name, tracks: tracks,
                                              savedAt: Date()))
         }
         var seen: Set<Int> = []
         var resumableIDs: Set<UUID> = []
         for track in tracks where seen.insert(track.id).inserted {
-            if let i = catalog.jobs.firstIndex(where: { $0.accountScope == scope && $0.track.id == track.id && $0.quality == quality }) {
+            if let i = catalog.jobs.firstIndex(where: { $0.track.id == track.id && $0.quality == quality }) {
                 catalog.jobs[i].owners.insert(owner)
                 let job = catalog.jobs[i]
                 // A new explicit request resumes a paused/waiting shared job.
@@ -351,10 +335,10 @@ final class DownloadManager: ObservableObject {
                     if job.status == .downloading { catalog.jobs[i].allowsMetered = true }
                     else { resumableIDs.insert(job.id) }
                 }
-            } else { catalog.jobs.append(DownloadJob(scope: scope, track: track, quality: quality, owner: owner, allowsMetered: allowsMetered)) }
+            } else { catalog.jobs.append(DownloadJob(track: track, quality: quality, owner: owner, allowsMetered: allowsMetered)) }
         }
         if name != nil {
-            let obsolete = catalog.jobs.filter { $0.accountScope == scope && $0.owners.contains(owner) && !seen.contains($0.track.id) }.map(\.id)
+            let obsolete = catalog.jobs.filter { $0.owners.contains(owner) && !seen.contains($0.track.id) }.map(\.id)
             for id in obsolete {
                 guard let i = index(id) else { continue }
                 catalog.jobs[i].owners.remove(owner)
@@ -381,7 +365,7 @@ final class DownloadManager: ObservableObject {
 
     private func pauseJobs(_ ids: Set<UUID>) async {
         var paused: [(job: DownloadJob, stamp: UUID)] = []
-        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) && catalog.jobs[i].accountScope == accountScope {
+        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) {
             let job = catalog.jobs[i]
             guard [.queued, .resolving, .downloading, .waitingNetwork].contains(job.status) else { continue }
             let stamp = UUID()
@@ -421,7 +405,7 @@ final class DownloadManager: ObservableObject {
 
     private func resumeJobs(_ ids: Set<UUID>, allowsMetered: Bool? = nil, restartingActive: Bool = false) async {
         var resumed: [DownloadJob] = []
-        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) && catalog.jobs[i].accountScope == accountScope {
+        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) {
             let job = catalog.jobs[i]
             guard job.status.canResume || (restartingActive && [.queued, .resolving, .downloading].contains(job.status)) else { continue }
             // A job waiting for the network keeps its session task and its bytes;
@@ -471,12 +455,11 @@ final class DownloadManager: ObservableObject {
 
     @discardableResult
     private func cancelJobs(_ ids: Set<UUID>, owner: String? = nil, deletingTracks: Set<Int> = []) async -> Bool {
-        guard let scope = accountScope else { return false }
         var cancelled: [DownloadJob] = []
         var changed = false
         // Invalidate every selected attempt before yielding so completion and
         // retry callbacks cannot advance the queue while it is being cancelled.
-        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) && catalog.jobs[i].accountScope == accountScope {
+        for i in catalog.jobs.indices where ids.contains(catalog.jobs[i].id) {
             let job = catalog.jobs[i]
             if let owner {
                 guard catalog.jobs[i].owners.remove(owner) != nil else { continue }
@@ -512,7 +495,7 @@ final class DownloadManager: ObservableObject {
         }
         var succeeded = true
         if !deletingTracks.isEmpty {
-            do { try await store.removeDownloads(trackIDs: deletingTracks, accountScope: scope) }
+            do { try await store.removeDownloads(trackIDs: deletingTracks, accountScope: Self.scope) }
             catch { succeeded = false }
         }
         if !cancelled.isEmpty || !deletingTracks.isEmpty { await refreshLibrary() }
@@ -523,14 +506,13 @@ final class DownloadManager: ObservableObject {
     /// A saved collection must not outlive its content: once none of its songs
     /// has a job of its own or audio on disk, its page would only ever be empty.
     private func pruneCollections() async {
-        guard let scope = accountScope else { return }
-        let owners = Set(catalog.jobs.filter { $0.accountScope == scope }.flatMap(\.owners))
+        let owners = Set(catalog.jobs.flatMap(\.owners))
         let stale = Set(catalog.collections.filter {
-            $0.accountScope == scope && !owners.contains($0.id)
+            !owners.contains($0.id)
                 && !$0.tracks.contains { downloadedTrackIDs.contains($0.id) }
         }.map(\.id))
         guard !stale.isEmpty else { return }
-        catalog.collections.removeAll { $0.accountScope == scope && stale.contains($0.id) }
+        catalog.collections.removeAll { stale.contains($0.id) }
         publish()
         try? await persist()
     }
@@ -556,11 +538,11 @@ final class DownloadManager: ObservableObject {
         // Transfers approved for cellular after their Wi-Fi-only request started
         // would stall here; rebuild them with the approved policy.
         let widened = Set(catalog.jobs.filter {
-            metered && $0.accountScope == accountScope && !$0.owners.isEmpty && $0.attempt != nil
+            metered && !$0.owners.isEmpty && $0.attempt != nil
                 && [.downloading, .waitingNetwork].contains($0.status) && $0.allowsMetered && !$0.liveTransferAllowsMetered
         }.map(\.id))
         if !widened.isEmpty { Task { await resumeJobs(widened, restartingActive: true) } }
-        for i in catalog.jobs.indices where catalog.jobs[i].accountScope == accountScope && !catalog.jobs[i].owners.isEmpty {
+        for i in catalog.jobs.indices where !catalog.jobs[i].owners.isEmpty {
             if !value.permits(catalog.jobs[i]) { cancelNetworkRetry(catalog.jobs[i].id) }
             if !value.permits(catalog.jobs[i]), catalog.jobs[i].status == .resolving {
                 workers.removeValue(forKey: catalog.jobs[i].id)?.task.cancel()
@@ -595,7 +577,7 @@ final class DownloadManager: ObservableObject {
     }
 
     func preparationExpired(jobID: UUID, attempt: UUID) {
-        guard let i = index(jobID), catalog.jobs[i].accountScope == accountScope,
+        guard let i = index(jobID),
               [.resolving, .downloading].contains(catalog.jobs[i].status),
               catalog.jobs[i].attempt == attempt, workers[jobID]?.attempt == attempt else { return }
         preparationSuspended = true
@@ -618,12 +600,12 @@ final class DownloadManager: ObservableObject {
 
     private func schedule() {
         guard isReady, batchOperations == 0, !preparationSuspended else { return }
-        var running = catalog.jobs.filter { $0.accountScope == accountScope && ($0.status.isWorking || ($0.status == .waitingNetwork && $0.attempt != nil && network.permits($0))) }.count
+        var running = catalog.jobs.filter { $0.status.isWorking || ($0.status == .waitingNetwork && $0.attempt != nil && network.permits($0)) }.count
         let limit = network.expensive ? 1 : 2
         var changed = false
         for i in catalog.jobs.indices where running < limit {
             let job = catalog.jobs[i]
-            guard job.accountScope == accountScope, !job.owners.isEmpty,
+            guard !job.owners.isEmpty,
                   job.status == .queued else { continue }
             // Cached audio can be promoted even without a connection.
             catalog.jobs[i].status = .resolving
@@ -651,8 +633,8 @@ final class DownloadManager: ObservableObject {
         guard current(job) else { return }
         do {
             try await persist()
-            try await metadata.save(track: job.track, scope: job.accountScope)
-            if let local = try await store.reusableDescriptor(accountScope: job.accountScope, trackID: job.track.id, quality: job.quality,
+            try await metadata.save(track: job.track, scope: Self.scope)
+            if let local = try await store.reusableDescriptor(accountScope: Self.scope, trackID: job.track.id, quality: job.quality,
                                                               retainingFor: job.retentionOwner) {
                 guard current(job) else {
                     try? await store.removeRetention(id: local.identity.id, owner: job.retentionOwner)
@@ -669,7 +651,7 @@ final class DownloadManager: ObservableObject {
                 try await persist()
                 return
             }
-            let resource = try await resolver(job.track, job.quality, job.accountScope)
+            let resource = try await resolver(job.track, job.quality)
             guard current(job), let i = index(job.id) else { return }
             guard network.permits(catalog.jobs[i]) else {
                 catalog.jobs[i].status = .waitingNetwork
@@ -678,7 +660,7 @@ final class DownloadManager: ObservableObject {
                 try await persist()
                 return
             }
-            if let local = try await store.reusableDescriptor(accountScope: job.accountScope, trackID: job.track.id,
+            if let local = try await store.reusableDescriptor(accountScope: Self.scope, trackID: job.track.id,
                                                                quality: job.quality, retainingFor: job.retentionOwner) {
                 guard current(job) else {
                     try? await store.removeRetention(id: local.identity.id, owner: job.retentionOwner)
@@ -726,7 +708,7 @@ final class DownloadManager: ObservableObject {
     private func handle(_ event: DownloadTransportEvent) async {
         switch event {
         case let .progress(token, received, expected):
-            guard let i = index(token: token), catalog.jobs[i].accountScope == accountScope else { return }
+            guard let i = index(token: token) else { return }
             progress.values[catalog.jobs[i].id] = .init(received: received, expected: expected)
             catalog.jobs[i].receivedBytes = received
             if catalog.jobs[i].status == .waitingNetwork, network.permits(catalog.jobs[i]) {
@@ -743,7 +725,6 @@ final class DownloadManager: ObservableObject {
             try? await persist()
         case let .finished(receipt):
             guard let i = index(token: receipt.token) ?? index(jobIDFromToken: receipt.token),
-                  catalog.jobs[i].accountScope == accountScope,
                   !catalog.jobs[i].owners.isEmpty, let descriptor = catalog.jobs[i].descriptor else {
                 transport.acknowledge(receipt)
                 return
@@ -760,7 +741,7 @@ final class DownloadManager: ObservableObject {
                     catalog.jobs[i].status = .queued
                     await store.releaseDownloadReservation(token: receipt.token)
                     publish(); try? await persist(); schedule()
-                } else { await fail(job: job, error: OfflineAudioError.invalidResponse) }
+                } else { await fail(job: job, error: RejectedResponse(statusCode: receipt.statusCode, mimeType: receipt.mimeType)) }
                 return
             }
             catalog.jobs[i].status = .verifying
@@ -851,7 +832,7 @@ final class DownloadManager: ObservableObject {
             // the new version after it is complete. Other collections keep
             // their existing download, and failed upgrades leave it intact.
             let oldIDs = catalog.jobs.filter {
-                $0.id != job.id && $0.accountScope == job.accountScope && $0.track.id == job.track.id
+                $0.id != job.id && $0.track.id == job.track.id
                     && !$0.owners.isDisjoint(with: catalog.jobs[i].owners)
             }.map(\.id)
             for oldID in oldIDs {
@@ -863,7 +844,7 @@ final class DownloadManager: ObservableObject {
             try await persist()
             try? await persistence.saveResumeData(nil, jobID: job.id)
             if let token = job.token { await store.releaseDownloadReservation(token: token) }
-            await mergeLibraryEntry(trackID: job.track.id, scope: job.accountScope)
+            await mergeLibraryEntry(trackID: job.track.id)
             guard current(job), let i = index(job.id) else { return }
             fetchMetadata(catalog.jobs[i])
             if workers[job.id]?.attempt == job.attempt { workers[job.id] = nil }
@@ -888,7 +869,7 @@ final class DownloadManager: ObservableObject {
             networkRetryTasks[job.id] = Task { [weak self, retrySleep] in
                 do { try await retrySleep(delays[retries]) } catch { return }
                 guard let self, !Task.isCancelled, self.isReady,
-                      let i = self.index(job.id), self.catalog.jobs[i].accountScope == self.accountScope,
+                      let i = self.index(job.id),
                       !self.catalog.jobs[i].owners.isEmpty,
                       self.catalog.jobs[i].status == .waitingNetwork, self.catalog.jobs[i].attempt == nil else { return }
                 self.networkRetryTasks[job.id] = nil
@@ -909,16 +890,24 @@ final class DownloadManager: ObservableObject {
         networkRetries[id] = nil
     }
 
+    /// Failures that do not explain themselves carry the underlying code, so
+    /// a failure seen on a device can be traced without its logs.
     static func message(for error: Error) -> String {
         if let offline = error as? OfflineAudioError {
             switch offline {
             case .unavailable: return String(localized: "此歌曲或所选音质暂不可下载")
             case .insufficientSpace: return String(localized: "存储空间不足，请释放空间后重试")
-            case .checksumMismatch, .invalidAudio, .incomplete, .invalidResponse, .changedResource:
-                return String(localized: "音频校验失败，请重试")
             case .busy: return String(localized: "歌曲正在使用中，请稍后重试")
-            default: return String(localized: "无法保存音频，请重试")
+            case .checksumMismatch, .invalidAudio, .incomplete, .invalidResponse, .changedResource:
+                return withCode(String(localized: "音频校验失败，请重试"), errorCode(error))
+            default: return withCode(String(localized: "无法保存音频，请重试"), errorCode(error))
             }
+        }
+        if let rejected = error as? RejectedResponse {
+            if let reason = httpReason(rejected.statusCode) {
+                return withCode(String(localized: "音源拒绝了下载请求：\(reason)"), errorCode(rejected))
+            }
+            return withCode(String(localized: "音源拒绝了下载请求，请重试"), errorCode(rejected))
         }
         // Name the cause: the service's own refusal (risk control, region,
         // login) or the system error code. A bare "check your network" left
@@ -927,21 +916,112 @@ final class DownloadManager: ObservableObject {
             return String(localized: "下载失败：\(reason)")
         }
         let error = error as NSError
-        if error.code == NSURLErrorCannotFindHost || error.code == NSURLErrorDNSLookupFailed { return String(localized: "无法解析音源地址，请检查网络后重试") }
-        return String(localized: "下载失败（\(error.domain) \(String(error.code))），请检查网络或账号权限后重试")
+        if error.code == NSURLErrorCannotFindHost || error.code == NSURLErrorDNSLookupFailed {
+            return withCode(String(localized: "无法解析音源地址，请检查网络后重试"), errorCode(error))
+        }
+        if let reason = urlReason(error) {
+            return withCode(String(localized: "下载失败：\(reason)"), errorCode(error))
+        }
+        return withCode(String(localized: "下载失败（\(error.domain) \(String(error.code))），请检查网络或账号权限后重试"), errorCode(error))
+    }
+
+    /// What a URL loading failure means to the user; the code still follows it.
+    static func urlReason(_ error: NSError) -> String? {
+        guard error.domain == NSURLErrorDomain else { return nil }
+        switch error.code {
+        case NSURLErrorTimedOut: return String(localized: "连接音源超时，请稍后重试")
+        case NSURLErrorCannotConnectToHost: return String(localized: "无法连接音源服务器，请稍后重试")
+        case NSURLErrorNetworkConnectionLost: return String(localized: "网络连接中断，请重试")
+        case NSURLErrorNotConnectedToInternet: return String(localized: "设备未联网，请连接网络后重试")
+        case NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
+            return String(localized: "当前网络不允许下载，请检查蜂窝数据设置")
+        case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
+            return String(localized: "音源返回的地址无效，请更换音源")
+        case NSURLErrorBadServerResponse, NSURLErrorZeroByteResource, NSURLErrorCannotDecodeRawData,
+             NSURLErrorCannotDecodeContentData, NSURLErrorCannotParseResponse:
+            return String(localized: "音源返回了无效数据，请重试或更换音源")
+        case NSURLErrorResourceUnavailable, NSURLErrorFileDoesNotExist:
+            return String(localized: "音源文件已失效，请重试或更换音源")
+        case NSURLErrorHTTPTooManyRedirects, NSURLErrorRedirectToNonExistentLocation:
+            return String(localized: "音源地址跳转异常，请更换音源")
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
+             NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
+             NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
+             NSURLErrorClientCertificateRequired, NSURLErrorAppTransportSecurityRequiresSecureConnection:
+            return String(localized: "与音源的安全连接失败，请检查网络或更换音源")
+        case NSURLErrorBackgroundSessionRequiresSharedContainer, NSURLErrorBackgroundSessionInUseByAnotherProcess,
+             NSURLErrorBackgroundSessionWasDisconnected:
+            return String(localized: "系统后台下载服务不可用，请保持应用在前台后重试")
+        case NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotCloseFile,
+             NSURLErrorCannotWriteToFile, NSURLErrorCannotRemoveFile, NSURLErrorCannotMoveFile:
+            return String(localized: "系统无法保存下载文件，请检查存储空间后重试")
+        case NSURLErrorDownloadDecodingFailedMidStream, NSURLErrorDownloadDecodingFailedToComplete:
+            return String(localized: "下载的数据无法解码，请重试")
+        case NSURLErrorDataLengthExceedsMaximum: return String(localized: "音频文件过大，无法下载")
+        case NSURLErrorCallIsActive: return String(localized: "通话中无法下载，请稍后重试")
+        default: return nil
+        }
+    }
+
+    static func httpReason(_ status: Int) -> String? {
+        switch status {
+        case 401, 403: return String(localized: "无权访问，链接可能已过期，请重试")
+        case 404, 410: return String(localized: "音源文件不存在，请更换音源")
+        case 429: return String(localized: "请求过于频繁，请稍后重试")
+        case 500..<600: return String(localized: "音源服务器出错，请稍后重试")
+        case 200..<300: return String(localized: "返回的不是音频，请更换音源")
+        default: return nil
+        }
+    }
+
+    private static func withCode(_ message: String, _ code: String) -> String {
+        String(localized: "\(message)（错误：\(code)）")
+    }
+
+    /// A short, language-neutral code: the case of our own errors, or the
+    /// domain and code of a system error with the one beneath it.
+    static func errorCode(_ error: Error) -> String {
+        switch error {
+        case let offline as OfflineAudioError:
+            if case .database = offline { return "database" }
+            return String(describing: offline)
+        case let rejected as RejectedResponse:
+            let type = rejected.mimeType.map { " \($0)" } ?? ""
+            return "HTTP \(rejected.statusCode)\(type)"
+        case is CancellationError:
+            return "cancelled"
+        default:
+            var parts: [String] = []
+            var value: NSError? = error as NSError
+            while let current = value, parts.count < 3 {
+                parts.append("\(shortDomain(current.domain)) \(current.code)")
+                value = current.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+            return parts.joined(separator: " / ")
+        }
+    }
+
+    private static func shortDomain(_ domain: String) -> String {
+        switch domain {
+        case NSURLErrorDomain: return "URL"
+        case NSCocoaErrorDomain: return "Cocoa"
+        case NSPOSIXErrorDomain: return "POSIX"
+        case NSOSStatusErrorDomain: return "OSStatus"
+        default: return domain
+        }
     }
 
     private func fetchMetadata(_ job: DownloadJob) {
-        guard job.accountScope == accountScope, !job.owners.isEmpty, network.permits(job), displayWorkers[job.id] == nil else { return }
+        guard !job.owners.isEmpty, network.permits(job), displayWorkers[job.id] == nil else { return }
         let workerID = UUID()
         displayWorkers[job.id] = (workerID, Task {
             defer { if displayWorkers[job.id]?.id == workerID { displayWorkers[job.id] = nil } }
             guard !Task.isCancelled else { return }
-            await metadataFetcher(job.track, job.accountScope)
+            await metadataFetcher(job.track, Self.scope)
             guard !Task.isCancelled, displayWorkers[job.id]?.id == workerID else { return }
-            let available = await metadata.hasDisplayData(track: job.track, scope: job.accountScope)
+            let available = await metadata.hasDisplayData(track: job.track, scope: Self.scope)
             guard !Task.isCancelled, displayWorkers[job.id]?.id == workerID else { return }
-            if let i = index(job.id), catalog.jobs[i].accountScope == accountScope {
+            if let i = index(job.id) {
                 catalog.jobs[i].metadataPending = !available
                 publish(); try? await persist()
             }
@@ -949,12 +1029,9 @@ final class DownloadManager: ObservableObject {
     }
 
     private func reconcileCompletedAssets() async {
-        guard let scope = accountScope else { return }
-        let available = (try? await store.availableRecords(accountScope: scope)) ?? []
-        guard accountScope == scope else { return }
+        let available = (try? await store.availableRecords(accountScope: Self.scope)) ?? []
         let ids = Set(available.map(\.id))
-        for job in catalog.jobs where job.accountScope == scope && !job.owners.isEmpty {
-            guard accountScope == scope else { return }
+        for job in catalog.jobs where !job.owners.isEmpty {
             guard let i = index(job.id), !catalog.jobs[i].owners.isEmpty,
                   let assetID = catalog.jobs[i].assetID ?? catalog.jobs[i].descriptor?.identity.id else { continue }
             if ids.contains(assetID) {
@@ -973,28 +1050,27 @@ final class DownloadManager: ObservableObject {
         let requestID = UUID()
         libraryScanID = requestID
         libraryMergedTrackIDs = []
-        guard let scope = accountScope else { offlineTracks = []; return }
         let completedAtStart = Dictionary(uniqueKeysWithValues: catalog.jobs.filter {
-            $0.accountScope == scope && $0.status == .complete
+            $0.status == .complete
         }.map { ($0.id, (assetID: $0.assetID, attempt: $0.attempt)) })
         let available: [OfflineAudioRecord]
-        do { available = try await store.availableRecords(accountScope: scope) }
+        do { available = try await store.availableRecords(accountScope: Self.scope) }
         catch { return }
         var result: [OfflineLibraryTrack] = []
         for (trackID, assets) in Dictionary(grouping: available, by: { $0.descriptor.identity.trackID }) {
-            guard libraryScanID == requestID, accountScope == scope, !Task.isCancelled else { return }
-            if let track = await metadataReader(trackID, scope)
-                ?? catalog.jobs.first(where: { $0.accountScope == scope && $0.track.id == trackID })?.track {
+            guard libraryScanID == requestID, !Task.isCancelled else { return }
+            if let track = await metadataReader(trackID, Self.scope)
+                ?? catalog.jobs.first(where: { $0.track.id == trackID })?.track {
                 result.append(.init(track: track, assets: assets))
             }
         }
-        guard libraryScanID == requestID, accountScope == scope, !Task.isCancelled else { return }
+        guard libraryScanID == requestID, !Task.isCancelled else { return }
         let merged = libraryMergedTrackIDs
         offlineTracks = (result.filter { !merged.contains($0.id) } + offlineTracks.filter { merged.contains($0.id) })
             .sorted(by: Self.precedes)
         let availableIDs = Set(available.map(\.id))
         var changed = false
-        for i in catalog.jobs.indices where catalog.jobs[i].accountScope == scope && catalog.jobs[i].status == .complete {
+        for i in catalog.jobs.indices where catalog.jobs[i].status == .complete {
             let job = catalog.jobs[i]
             // A scan can only invalidate the completed attempt it started with.
             // Downloads completed or retried during metadata reads are newer.
@@ -1011,10 +1087,9 @@ final class DownloadManager: ObservableObject {
         await pruneCollections()
         await refreshCachedTracks()
         // Metadata outlives audio only for downloads on their way and for the
-        // songs the cache holds.
-        var protected = Dictionary(grouping: catalog.jobs.filter { !$0.owners.isEmpty && $0.status != .complete }, by: \.accountScope)
-            .mapValues { Set($0.map(\.track.id)) }
-        protected[scope, default: []].formUnion(cachedTrackIDs)
+        // songs the cache holds. One device scope holds them all now.
+        var protected: [String: Set<Int>] = [Self.scope: Set(catalog.jobs.filter { !$0.owners.isEmpty && $0.status != .complete }.map(\.track.id))]
+        protected[Self.scope, default: []].formUnion(cachedTrackIDs)
         try? await metadata.pruneUnused(audio: store, protectedTracks: protected)
     }
 
@@ -1043,18 +1118,18 @@ final class DownloadManager: ObservableObject {
     /// running alongside keeps the merged entry, since its snapshot may predate
     /// this song's retention, and still publishes every other song. A scan that
     /// starts later makes the merge step aside; its own snapshot covers the song.
-    private func mergeLibraryEntry(trackID: Int, scope: String) async {
+    private func mergeLibraryEntry(trackID: Int) async {
         let scanID = libraryScanID
-        guard let records = try? await store.availableRecords(accountScope: scope, trackID: trackID) else { return }
-        guard libraryScanID == scanID, accountScope == scope, !Task.isCancelled else { return }
+        guard let records = try? await store.availableRecords(accountScope: Self.scope, trackID: trackID) else { return }
+        guard libraryScanID == scanID, !Task.isCancelled else { return }
         guard !records.isEmpty else {
             libraryMergedTrackIDs.insert(trackID)
             offlineTracks.removeAll { $0.id == trackID }
             return
         }
-        let stored = await metadataReader(trackID, scope)
-        guard libraryScanID == scanID, accountScope == scope, !Task.isCancelled else { return }
-        guard let track = stored ?? catalog.jobs.first(where: { $0.accountScope == scope && $0.track.id == trackID })?.track else { return }
+        let stored = await metadataReader(trackID, Self.scope)
+        guard libraryScanID == scanID, !Task.isCancelled else { return }
+        guard let track = stored ?? catalog.jobs.first(where: { $0.track.id == trackID })?.track else { return }
         let entry = OfflineLibraryTrack(track: track, assets: records)
         var merged = offlineTracks.filter { $0.id != trackID }
         merged.insert(entry, at: merged.firstIndex { Self.precedes(entry, $0) } ?? merged.endIndex)
@@ -1096,7 +1171,7 @@ final class DownloadManager: ObservableObject {
 
     private func current(_ job: DownloadJob) -> Bool {
         guard !Task.isCancelled, let i = index(job.id) else { return false }
-        return catalog.jobs[i].attempt == job.attempt && catalog.jobs[i].accountScope == accountScope && !catalog.jobs[i].owners.isEmpty
+        return catalog.jobs[i].attempt == job.attempt && !catalog.jobs[i].owners.isEmpty
     }
     private func index(_ id: UUID) -> Int? { catalog.jobs.firstIndex { $0.id == id } }
     private func index(token: String) -> Int? { catalog.jobs.firstIndex { $0.token == token } }
@@ -1140,7 +1215,7 @@ final class DownloadManager: ObservableObject {
         return 2
     }
     private func publish() {
-        jobs = catalog.jobs.filter { $0.accountScope == accountScope }.sorted { $0.createdAt > $1.createdAt }
+        jobs = catalog.jobs.sorted { $0.createdAt > $1.createdAt }
         let ranked = jobs.sorted {
             let a = Self.jobRank($0), b = Self.jobRank($1)
             if a != b { return a < b }
@@ -1149,7 +1224,7 @@ final class DownloadManager: ObservableObject {
         jobsByTrackID = Dictionary(ranked.filter { !$0.owners.isEmpty }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
         pendingJobsByTrackID = Dictionary(ranked.filter { !$0.owners.isEmpty && $0.status != .complete }.map { ($0.track.id, $0) }, uniquingKeysWith: { first, _ in first })
         rebuildDownloadIndex()
-        collections = catalog.collections.filter { $0.accountScope == accountScope }
+        collections = catalog.collections
     }
     private func rebuildDownloadIndex() {
         offlineTracksByID = Dictionary(offlineTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1184,8 +1259,7 @@ final class DownloadManager: ObservableObject {
         let cachedOffline = network.isKnown && !network.connected && cachedTrackIDs.contains(state.trackID)
         let isOffline = offlineTracksByID[state.trackID] != nil || cachedOffline
         state.apply(.init(jobID: job?.id, status: job?.status, isDownloaded: downloadedTrackIDs.contains(state.trackID),
-                          isOffline: isOffline, needsNetwork: network.isKnown && !network.connected && !isOffline,
-                          accountScope: accountScope))
+                          isOffline: isOffline, needsNetwork: network.isKnown && !network.connected && !isOffline))
         state.progress.apply(job.flatMap { progress.fraction(for: $0) })
     }
     private func persist() async throws {

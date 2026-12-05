@@ -130,15 +130,18 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertTrue(jsons.isEmpty, "No metadata may be written for a discarded write")
     }
 
-    // MARK: - Download resume blobs must not cross accounts
+    // MARK: - Download resume blobs are keyed by job id
 
-    func testDownloadResume_PerAccountJobsDoNotShareResumeData() async throws {
+    func testDownloadResume_JobsDoNotShareResumeData() async throws {
         let dir = HAoTestSupport.tempDirectory()
         defer { HAoTestSupport.remove(dir) }
         let store = DownloadCatalogStore(directory: dir)
-        let jobA = HAoTestSupport.downloadJob(trackID: 55, scope: "netease:111")
-        let jobB = HAoTestSupport.downloadJob(trackID: 55, scope: "netease:222")
-        XCTAssertNotEqual(jobA.id, jobB.id, "Test setup: jobs for two accounts have distinct ids")
+        // Two jobs for the same track: resume blobs still belong to the
+        // job, not the track — downloads are device-scoped now, so there
+        // is no per-account job to compare against.
+        let jobA = HAoTestSupport.downloadJob(trackID: 55)
+        let jobB = HAoTestSupport.downloadJob(trackID: 55)
+        XCTAssertNotEqual(jobA.id, jobB.id, "Test setup: jobs for one track have distinct ids")
         try await store.saveResumeData(Data("blob-a".utf8), jobID: jobA.id)
         let resumedA = await store.resumeData(jobID: jobA.id)
         XCTAssertEqual(resumedA, Data("blob-a".utf8))

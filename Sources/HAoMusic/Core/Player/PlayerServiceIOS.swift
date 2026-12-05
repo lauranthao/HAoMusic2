@@ -296,7 +296,6 @@ final class PlayerService: ObservableObject {
     var offlineScanID = UUID()
     var networkState = DownloadNetworkState.unknown
     var networkObservation: AnyCancellable?
-    var offlineActivatedScope: String?
     /// Set by an automatic advance and consumed by `startPlaying`: a song that
     /// turns out to be missing offline is skipped rather than reported.
     var pendingAutoAdvance = false
@@ -457,7 +456,6 @@ final class PlayerService: ObservableObject {
         }
 
         NowPlayingManager.shared.attach(to: self, avPlayer: engine)
-        offlineActivatedScope = AccountStore.shared.offlineScope
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
         }

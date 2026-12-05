@@ -138,8 +138,6 @@ final class AccountStore: ObservableObject {
         profileBinding = nil
         profile = nil
         likedTrackIDs = []; userPlaylists = []; likedAlbums = []; likedArtists = []
-        PlayerService.shared.activateAccount(scope: offlineScope)
-        DownloadManager.shared.activate(accountScope: offlineScope)
         await bootstrap()
     }
 
@@ -475,9 +473,7 @@ final class AccountStore: ObservableObject {
             likedArtists = []
             // The sublists error belongs to the old account's lists.
             sublistsErrorMessage = nil
-            PlayerService.shared.activateAccount(scope: offlineScope)
         }
-        DownloadManager.shared.activate(accountScope: offlineScope)
     }
 
     private func saveSnapshot() {

@@ -6,7 +6,6 @@ enum StorageCategory: String, CaseIterable, Hashable {
 
 struct AudioStorageFile {
     let url: URL
-    let accountScope: String
 }
 
 struct DeviceStorageCapacity: Equatable {
@@ -25,7 +24,6 @@ struct DeviceStorageCapacity: Equatable {
 
 struct StorageUsageSnapshot {
     var bytes: [StorageCategory: Int64] = [:]
-    var otherAccountDownloads: Int64 = 0
     var device: DeviceStorageCapacity?
     var partial = false
     var unavailableCategories: Set<StorageCategory> = []
@@ -52,7 +50,7 @@ actor StorageUsageReader {
         self.volumeURL = volumeURL
     }
 
-    func read(audioFiles: [AudioStorageFile], accountScope: String?) -> StorageUsageSnapshot {
+    func read(audioFiles: [AudioStorageFile]) -> StorageUsageSnapshot {
         var snapshot = StorageUsageSnapshot()
         // Purgeable space (offloadable caches the system frees on demand)
         // counts as available, matching the free space the system's storage
@@ -82,9 +80,8 @@ actor StorageUsageReader {
                     category = .imageCache
                 } else if musicCacheDirectories.contains(where: { Self.contains(url, in: $0) }) {
                     category = .musicCache
-                } else if let asset = assets[path] {
+                } else if assets[path] != nil {
                     category = .downloads
-                    if asset.accountScope != accountScope { snapshot.otherAccountDownloads += size }
                 } else if Self.contains(url, in: downloadDirectory), ["audio", "resume"].contains(url.pathExtension) {
                     category = .downloads
                 } else { category = .appData }

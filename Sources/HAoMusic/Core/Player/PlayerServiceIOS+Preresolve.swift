@@ -161,9 +161,8 @@ extension PlayerService {
         else { queuePrefetcher.update(nil); return }
         let upcoming = PrefetchLimits().window(nextCandidates().map(\.track))
         guard !upcoming.isEmpty else { queuePrefetcher.update(nil); return }
-        let scope = offlineAccountScope
-        let pending = Set(DownloadManager.shared.pendingJobs.filter { $0.accountScope == scope }.map(\.track.id))
-        queuePrefetcher.update(.init(scope: scope, currentTrackID: current.id, tracks: upcoming,
+        let pending = Set(DownloadManager.shared.pendingJobs.map(\.track.id))
+        queuePrefetcher.update(.init(scope: DownloadManager.scope, currentTrackID: current.id, tracks: upcoming,
                                      quality: SettingsManager.shared.audioQuality.rawValue,
                                      allowsUnblock: SettingsManager.shared.canResolveUnblockedTracks,
                                      pendingDownloadTrackIDs: pending))

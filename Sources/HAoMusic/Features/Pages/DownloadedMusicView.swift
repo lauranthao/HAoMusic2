@@ -11,7 +11,6 @@ struct DownloadedMusicView: View {
     @State private var selectedIDs: Set<Int> = []
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
-    @State private var removalScope: String?
     @State private var isRemoving = false
 
     private var collection: DownloadCollection? { downloads.collections.first { $0.id == collectionID } }
@@ -91,12 +90,6 @@ struct DownloadedMusicView: View {
             selectedIDs.formIntersection(ids)
             if ids.isEmpty { isSelecting = false }
         }
-        .onChange(of: downloads.accountScope) { _ in
-            selectedIDs = []
-            isSelecting = false
-            confirmRemoval = false
-            pendingRemoval = []
-        }
         .alert("移除所选的 \(pendingRemoval.count) 首下载？", isPresented: $confirmRemoval) {
             Button("移除下载", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
@@ -120,7 +113,6 @@ struct DownloadedMusicView: View {
             .accessibilityIdentifier("select-all-downloads")
             Button("移除下载", role: .destructive) {
                 pendingRemoval = selectedIDs.intersection(ids)
-                removalScope = downloads.accountScope
                 confirmRemoval = true
             }
             .foregroundStyle(Theme.destructiveText)
@@ -135,14 +127,12 @@ struct DownloadedMusicView: View {
     }
 
     private func removeSelection() {
-        let ids = pendingRemoval, scope = removalScope
-        guard !ids.isEmpty, downloads.accountScope == scope else { return }
+        let ids = pendingRemoval
+        guard !ids.isEmpty else { return }
         isRemoving = true
         Task {
             defer { isRemoving = false }
-            guard downloads.accountScope == scope else { return }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
-            guard downloads.accountScope == scope else { return }
             selectedIDs.subtract(ids)
             pendingRemoval = []
             if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
@@ -442,6 +432,7 @@ struct TrackDownloadActions: View {
             Button { resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
         } else if isDownloadOffered {
             Button { enqueue() } label: { actionLabel("下载", systemImage: "arrow.down.circle") }
+                .contextMenu { DownloadQualityMenu { enqueue(quality: $0) } }
         }
     }
 
@@ -457,11 +448,11 @@ struct TrackDownloadActions: View {
         }
     }
 
-    private func enqueue() {
-        // No login gate: downloads work for guests too (the manager's
-        // "guest" scope).
+    private func enqueue(quality: AudioQuality? = nil) {
+        // No login gate: downloads belong to the device, so they work
+        // for guests too.
         MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
-            Task { await downloads.enqueue(track: track, quality: settings.audioQuality.rawValue, allowsMetered: metered) }
+            Task { await downloads.enqueue(track: track, quality: (quality ?? settings.preferredDownloadQuality).rawValue, allowsMetered: metered) }
         }
     }
 }
@@ -483,7 +474,6 @@ struct DownloadCollectionButton: View {
     @State private var isSubmitting = false
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
-    @State private var removalScope: String?
     @State private var isRemoving = false
 
     private var collectionJobs: [DownloadJob] { downloads.jobs.filter { $0.owners.contains(owner) } }
@@ -531,6 +521,11 @@ struct DownloadCollectionButton: View {
         return String(localized: "下载全部")
     }
 
+    /// A fresh download, where a tier can be chosen; stop, resume and remove stay plain actions.
+    private var offersQualityChoice: Bool {
+        !isActive && !canResume && !isComplete && enabled && !tracks.isEmpty && !isSubmitting && !isRemoving
+    }
+
     var body: some View {
         if showsButton {
             buttonContent
@@ -539,7 +534,11 @@ struct DownloadCollectionButton: View {
 
     private var buttonContent: some View {
         Group {
-            Button(action: activate) {
+            if menuPresentation && offersQualityChoice {
+                DownloadQualityMenu(title: "下载全部") { activate(quality: $0) }
+                    .accessibilityIdentifier("collection-download-\(owner)")
+            } else {
+                Button(action: activate) {
                 if menuPresentation {
                     Label(title, systemImage: isActive ? "stop.circle"
                         : (isComplete ? "checkmark.circle" : "arrow.down.circle"))
@@ -564,44 +563,35 @@ struct DownloadCollectionButton: View {
             } message: {
                 Text("其他歌单中的相同歌曲也会移除下载。")
             }
-            .onChange(of: downloads.accountScope) { _ in
-                confirmRemoval = false
-                pendingRemoval = []
-            }
             .contextMenu {
                 if !menuPresentation { auxiliaryActions }
             }
             if menuPresentation { auxiliaryActions }
+            }
         }
     }
 
     @ViewBuilder
     private var auxiliaryActions: some View {
+            if !menuPresentation, offersQualityChoice {
+                DownloadQualityMenu(title: "下载全部") { activate(quality: $0) }
+            }
             if collectionJobs.contains(where: { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
                 Button("暂停下载") {
-                    Task { [scope = downloads.accountScope] in
-                        guard downloads.accountScope == scope else { return }
-                        await downloads.pauseCollection(owner)
-                    }
+                    Task { await downloads.pauseCollection(owner) }
                 }
             }
             if canResume {
                 Button("继续下载") {
                     let count = collectionJobs.filter { $0.status.canResume }.count
                     MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                        Task { [scope = downloads.accountScope] in
-                            guard downloads.accountScope == scope else { return }
-                            await downloads.resumeCollection(owner, allowsMetered: metered)
-                        }
+                        Task { await downloads.resumeCollection(owner, allowsMetered: metered) }
                     }
                 }
             }
             if isActive || canResume {
                 Button("停止下载") {
-                    Task { [scope = downloads.accountScope] in
-                        guard downloads.accountScope == scope else { return }
-                        await downloads.cancelCollection(owner)
-                    }
+                    Task { await downloads.cancelCollection(owner) }
                 }
             }
             if !downloadedIDs.isEmpty {
@@ -610,29 +600,29 @@ struct DownloadCollectionButton: View {
             Button("下载任务") { openDestination(.downloadTasks) }
     }
 
-    private func activate() {
+    private func activate() { activate(quality: nil) }
+
+    private func activate(quality: AudioQuality?) {
         guard !isSubmitting, !isRemoving else { return }
-        if !isActive && !canResume && isComplete { requestRemoval(); return }
-        // No login gate: downloads work for guests too (the manager's
-        // "guest" scope).
+        if quality == nil && !isActive && !canResume && isComplete { requestRemoval(); return }
+        // No login gate: downloads belong to the device, so they work
+        // for guests too.
         if isActive {
             isSubmitting = true
-            Task { [scope = downloads.accountScope] in
+            Task {
                 defer { isSubmitting = false }
-                guard downloads.accountScope == scope else { return }
                 await downloads.cancelCollection(owner)
             }
             return
         }
+        let level = (quality ?? settings.preferredDownloadQuality).rawValue
         MeteredDownloadCenter.shared.request(bulk: true, count: tracks.count, network: downloads.network) { metered in
             isSubmitting = true
-            Task { [scope = downloads.accountScope] in
+            Task {
                 defer { isSubmitting = false }
-                guard downloads.accountScope == scope else { return }
                 await downloads.resumeCollection(owner, allowsMetered: metered)
-                guard downloads.accountScope == scope else { return }
                 await downloads.enqueue(tracks: tracks, owner: owner, name: name,
-                                        quality: settings.audioQuality.rawValue, allowsMetered: metered)
+                                        quality: level, allowsMetered: metered)
             }
         }
     }
@@ -640,19 +630,16 @@ struct DownloadCollectionButton: View {
     private func requestRemoval() {
         pendingRemoval = downloadedIDs
         guard !pendingRemoval.isEmpty else { return }
-        removalScope = downloads.accountScope
         confirmRemoval = true
     }
 
     private func removeDownloads() {
-        let ids = pendingRemoval, scope = removalScope
-        guard !ids.isEmpty, downloads.accountScope == scope, !isRemoving else { return }
+        let ids = pendingRemoval
+        guard !ids.isEmpty, !isRemoving else { return }
         isRemoving = true
         Task {
             defer { isRemoving = false }
-            guard downloads.accountScope == scope else { return }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
-            guard downloads.accountScope == scope else { return }
             pendingRemoval = []
             if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
         }

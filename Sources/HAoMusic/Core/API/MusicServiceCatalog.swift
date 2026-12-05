@@ -86,7 +86,7 @@ enum MusicServiceCatalog {
         .recentPlays: .init(netease: "recentSongs / playRecords", qq: nil, kugou: "recentSongPlays / playhistory/v1/get_songs", qishui: "GET luna/pc/me/recently-played-media", bodian: "GET playlist/history/page (sourceType 1)"),
         .cloud: .init(netease: "cloudSongs", qq: "WeiyunMusicRead.GetMatchAudio", kugou: "cloudLibrary / userCloudURL", kugouNote: "列表、容量与播放"),
         .cloudChanges: .init(netease: "cloudUpload / cloudDelete", qq: nil, kugou: "uploadCloudFile / deleteCloudSongs (add_files / del_files)"),
-        .downloads: .init(netease: "songDownloadResource", qq: "songPlaybackDownloadResource (vkey)", kugou: "songPlaybackDownloadResource (v5/url)", bodian: "songPlaybackDownloadResource (audioUrl)", kugouNote: "仅完整且可校验的曲库音频；不提供云盘下载"),
+        .downloads: .init(netease: "songDownloadResource", qq: "songDownloadResource (vkey)", kugou: "songDownloadResource (v5/url)", bodian: "songDownloadResource (audioUrl)", kugouNote: "仅完整且可校验的曲库音频；不提供云盘下载"),
     ]
 }
 
