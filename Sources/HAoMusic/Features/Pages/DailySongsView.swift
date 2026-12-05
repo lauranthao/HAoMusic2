@@ -72,6 +72,10 @@ struct DailySongsView: View {
                 await load()
             }
         }
+        // Landscape Cover Flow (Phase 9, N11): today's mix.
+        .phoneCoverFlow(title: String(localized: "每日推荐"), tracks: tracks,
+                        isLoading: isLoading, cover: tracks.first?.album.picUrl,
+                        source: .daily, context: .daily)
     }
 
     @ViewBuilder

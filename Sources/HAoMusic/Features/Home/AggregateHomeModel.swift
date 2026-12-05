@@ -24,6 +24,16 @@ enum AggregateHomeSection: Hashable {
     case playlists(provider: MusicProvider, title: String)
     case albums(provider: MusicProvider)
     case artists(provider: MusicProvider)
+
+    /// Daily and song shelves publish a queue to Cover Flow (Phase 9,
+    /// N11); playlist/album/artist shelves open pages of their own and
+    /// have no song row to show.
+    var hasSongRows: Bool {
+        switch self {
+        case .daily, .songs: return true
+        case .playlists, .albums, .artists: return false
+        }
+    }
 }
 
 /// One card in the aggregate featured row.
@@ -172,9 +182,9 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         HomeDiscoverySlot.allCases.compactMap { slot in
             guard !slot.showsSongRows,
                   case let .playlists(lists) = contents[slot] else { return nil }
-            let lists = Array(lists.filter { !featuredIDs.contains($0.id) }.prefix(12))
-            guard !lists.isEmpty else { return nil }
-            return (slot.title, lists)
+            let filteredLists = Array(lists.filter { !featuredIDs.contains($0.id) }.prefix(12))
+            guard !filteredLists.isEmpty else { return nil }
+            return (slot.title, filteredLists)
         }
     }
 
@@ -280,21 +290,27 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
 
     private func loadCatalog() async {
         guard !Task.isCancelled else { return }
-        // Children report failure as their return value; the shared
-        // `failed` flag is only touched in the sequential collect loop
-        // below — two concurrent child tasks must never mutate one var.
-        let failed = await withTaskGroup(of: Bool.self) { group in
+        // Children report failure and their data as their return value;
+        // the shared `failed` flag and the `albums`/`artists` stores are
+        // only touched in the sequential collect loop below — two
+        // concurrent child tasks must never mutate shared state (a
+        // TaskGroup child is non-isolated, so it cannot read
+        // `self.provider` or write a @MainActor property either; the
+        // provider is hoisted into a local first).
+        let provider = self.provider
+        let (failed, albums, artists) = await withTaskGroup(
+            of: (failed: Bool, albums: [AlbumSummary]?, artists: [ArtistSummary]?).self
+        ) { group in
             if provider.supports(.newAlbums) {
                 group.addTask {
                     do {
                         let albums = try await MusicProviderContext.scope(provider) {
                             try await MusicAPI.newAlbums(limit: 30)
                         }
-                        guard !Task.isCancelled else { return false }
-                        self.albums = albums
-                        return false
+                        guard !Task.isCancelled else { return (false, nil, nil) }
+                        return (false, albums, nil)
                     } catch {
-                        return !(error is CancellationError)
+                        return (!(error is CancellationError), nil, nil)
                     }
                 }
             }
@@ -304,20 +320,27 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
                         let artists = try await MusicProviderContext.scope(provider) {
                             try await MusicAPI.topArtists(limit: 60)
                         }
-                        guard !Task.isCancelled else { return false }
-                        self.artists = artists
-                        return false
+                        guard !Task.isCancelled else { return (false, nil, nil) }
+                        return (false, nil, artists)
                     } catch {
-                        return !(error is CancellationError)
+                        return (!(error is CancellationError), nil, nil)
                     }
                 }
             }
             var failed = false
-            for await childFailed in group { failed = failed || childFailed }
-            return failed
+            var albums: [AlbumSummary]? = nil
+            var artists: [ArtistSummary]? = nil
+            for await child in group {
+                failed = failed || child.failed
+                if let childAlbums = child.albums { albums = childAlbums }
+                if let childArtists = child.artists { artists = childArtists }
+            }
+            return (failed, albums, artists)
         }
         guard !Task.isCancelled else { return }
-        catalogFailed = failed && albums.isEmpty && artists.isEmpty
+        if let albums { self.albums = albums }
+        if let artists { self.artists = artists }
+        catalogFailed = failed && self.albums.isEmpty && self.artists.isEmpty
     }
 
     private func loadSuggestions() async {
@@ -330,6 +353,9 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
             let ids = liked.map(\.id).sorted()
             guard !ids.isEmpty else { suggestions = []; return }
             let seeds = HomeViewModel.pickSeeds(from: ids.shuffled(), avoiding: previousSeeds)
+            // The child tasks are non-isolated, so they cannot read
+            // `self.provider` — hoist it into a local first.
+            let provider = self.provider
             let groups = await withTaskGroup(of: [Track]?.self) { group in
                 for id in seeds {
                     group.addTask {

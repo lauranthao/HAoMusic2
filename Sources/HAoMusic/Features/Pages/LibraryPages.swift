@@ -164,6 +164,10 @@ struct RecentsView: View {
         } message: {
             Text("各音乐平台账号中的播放记录不受影响")
         }
+        // Landscape Cover Flow (Phase 9, N11): the records in view order.
+        .phoneCoverFlow(title: String(localized: "最近播放"), tracks: records.map(\.song),
+                        isLoading: isLoading, cover: records.first?.song.album.picUrl,
+                        source: .none, context: .recents)
     }
 
     @ViewBuilder
@@ -380,6 +384,13 @@ struct CloudView: View {
                 model.providerFilter = nil
             }
         }
+        // Landscape Cover Flow (Phase 9, N11): the drive in the
+        // provider filter's scope, the same queue 播放全部 starts.
+        .phoneCoverFlow(title: String(localized: "音乐云盘"),
+                        tracks: model.tracks(for: model.providerFilter),
+                        isLoading: model.isLoading,
+                        cover: model.tracks(for: model.providerFilter).first?.album.picUrl,
+                        source: .cloud, context: .cloud)
     }
 
     private var list: some View {

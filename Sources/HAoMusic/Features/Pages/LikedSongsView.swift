@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The merged 「我喜欢」 page (Phase 5, N10): every enabled platform's liked
 /// list, merged rank-round-robin with dedup by track id. Platform picker,
-/// search filter, sort, per-platform marks. Cover Flow-ready: the sorted
-/// queue is published to CoverFlowQueueCenter under key "liked" (a no-op
-/// until Phase 9 lands the publisher).
+/// search filter, sort, per-platform marks. Cover Flow-ready (Phase 9,
+/// N11): the sorted queue is published under this page's destination
+/// through the `.phoneCoverFlow` modifier below.
 ///
 /// The old single-platform liked list is unchanged: it stays reachable from
 /// the 创建的歌单 rows (PlaylistDetailView, isLikedList).
@@ -111,9 +111,11 @@ struct LikedSongsView: View {
                 #endif
         }
         .task { if holder.sources.isEmpty { await holder.load() } }
-        .task(id: sortedPairs.map(\.track.id)) {
-            CoverFlowQueueCenter.shared.publish(key: "liked", tracks: sortedPairs.map(\.track))
-        }
+        // Landscape Cover Flow (Phase 9, N11): the sorted queue, so a
+        // search result plays in its place in the sorted list.
+        .phoneCoverFlow(title: String(localized: "我喜欢的音乐"), tracks: queue,
+                        isLoading: holder.isLoading, cover: nil,
+                        source: playSource, context: playContext)
         .onChange(of: mode.browsingProviders) { _ in
             // A platform was enabled/disabled in settings: reload the liked set.
             Task { await holder.load() }

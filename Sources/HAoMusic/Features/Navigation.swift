@@ -236,6 +236,10 @@ struct DestinationsModifier: ViewModifier {
                 }
             }
             .playerContentInset()
+            // The entry this page was pushed as, so it can offer its
+            // queue to landscape Cover Flow (Phase 9, N11) under the
+            // same destination the row is keyed by.
+            .environment(\.coverFlowDestination, destination)
             #if os(iOS)
             // Wallpaper is a background layer only (see tabStack): before
             // this, pushed pages kept the system background, so only the

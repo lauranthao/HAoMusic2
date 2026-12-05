@@ -30,10 +30,10 @@ extension CollectedItem {
     /// items are the same collection. A second namesake on the same
     /// platform never merges into an item that already has that platform:
     /// it stays a separate card.
-    static func merge<Item: Identifiable>(
+    static func merge(
         _ inputs: [(provider: MusicProvider, items: [Item])],
         isSame: (Item, Item) -> Bool
-    ) -> [CollectedItem<Item>] where Item.ID == Int {
+    ) -> [CollectedItem<Item>] where Item: Identifiable, Item.ID == Int {
         var merged: [CollectedItem<Item>] = []
         var indices: [MusicProvider: Int] = [:]
         var remaining = inputs.filter { !$0.items.isEmpty }.map(\.provider)
@@ -47,9 +47,9 @@ extension CollectedItem {
                 if let existing = merged.firstIndex(where: {
                     $0.hits.allSatisfy { $0.provider != provider } && isSame($0.item, item)
                 }) {
-                    merged[existing].hits.append(AggregateHit(item: item, provider: provider, rank: cursor + 1))
+                    merged[existing].hits.append(AggregateHit(provider: provider, rank: cursor + 1, item: item))
                 } else {
-                    merged.append(CollectedItem(item: item, hits: [AggregateHit(item: item, provider: provider, rank: cursor + 1)]))
+                    merged.append(CollectedItem(item: item, hits: [AggregateHit(provider: provider, rank: cursor + 1, item: item)]))
                 }
             }
             remaining = remaining.filter { provider in

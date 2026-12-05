@@ -22,6 +22,8 @@ struct CollectionsView: View {
     @State private var tab: CollectionTab
     @State private var isLoading = true
     @State private var providerFilter: MusicProvider?
+    /// iPad only: the Cover Flow row above the albums grid (Phase 9, N11).
+    @State private var showCoverFlow = false
     /// Scroll position for the root ScrollView (pop-back jump): the
     /// `.scrollPosition` anchor (build 6) did not hold on device, so the
     /// page keeps its offset at the UIKit level instead — see
@@ -31,6 +33,43 @@ struct CollectionsView: View {
     @ObservedObject private var mode = AggregateMode.shared
 
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.openDestination) private var openDestination
+    @Environment(\.coverFlowDestination) private var destination
+
+    /// The albums row for Cover Flow: one card per collected album, with
+    /// every platform the album is known on (the card plays the first
+    /// platform that returns songs). Shared by the iPhone publish below
+    /// and the iPad row, so both show the same cards.
+    private var albumFlowItems: [CoverFlowItem] {
+        filteredAlbums.map { collected in
+            let album = collected.item
+            return CoverFlowItem(
+                id: "album-\(collected.id)",
+                cover: album.picUrl,
+                title: album.name,
+                subtitle: [album.artistName, collected.platforms.map(\.shortName).joined(separator: "/")]
+                    .filter { !$0.isEmpty }.joined(separator: " · "),
+                providers: collected.platforms,
+                target: .album(collected.hits.map { ($0.provider, $0.item.id) }, name: album.name))
+        }
+    }
+
+    /// Publishes the albums row under this page's destination while the
+    /// albums tab is showing; clears it on any other tab (the row only
+    /// exists while the albums tab does).
+    private func publishAlbums() {
+        guard let destination else { return }
+        guard tab == .albums else {
+            CoverFlowQueueCenter.shared.clearAlbums(for: destination)
+            return
+        }
+        CoverFlowQueueCenter.shared.publishAlbums(albumFlowItems, for: destination)
+    }
+
+    private func openAlbumCard(_ item: CoverFlowItem) {
+        guard case let .album(ids, _) = item.target, let (provider, id) = ids.first else { return }
+        openDestination(.album(id, provider))
+    }
 
     /// Platforms that can supply this tab's collections, in the user's order.
     private var filterProviders: [MusicProvider] {
@@ -107,6 +146,22 @@ struct CollectionsView: View {
                             EmptyStateView(icon: "square.stack", title: "还没有收藏专辑")
                                 .frame(minHeight: 300)
                         } else {
+                            #if os(iOS)
+                            if UIDevice.current.userInterfaceIdiom == .pad {
+                                Toggle("封面流", isOn: $showCoverFlow)
+                                    .padding(.horizontal, Theme.Layout.contentInset)
+                                if showCoverFlow {
+                                    CoverFlowView(items: albumFlowItems,
+                                                  initial: CoverFlowQueueCenter.shared.focus[.albums],
+                                                  bottomInset: 0,
+                                                  onFocus: { CoverFlowQueueCenter.shared.focus[.albums] = $0 },
+                                                  onPlay: { CoverFlowPlayback.shared.play($0.target) },
+                                                  onOpen: { openAlbumCard($0) })
+                                        .frame(height: 340)
+                                        .padding(.horizontal, Theme.Layout.contentInset)
+                                }
+                            }
+                            #endif
                             CardGrid(minWidth: Theme.Layout.cardSize) {
                                 ForEach(Array(filteredAlbums.enumerated()), id: \.element.id) { index, collected in
                                     let album = collected.item
@@ -187,6 +242,14 @@ struct CollectionsView: View {
             if let filter = providerFilter, !filterProviders.contains(filter) {
                 providerFilter = nil
             }
+        }
+        // Landscape Cover Flow (Phase 9, N11): the albums row lives under
+        // this page's destination while its albums tab is showing.
+        .onAppear { publishAlbums() }
+        .onChange(of: tab) { _ in publishAlbums() }
+        .onChange(of: filteredAlbums.map(\.id)) { _ in publishAlbums() }
+        .onDisappear {
+            if let destination { CoverFlowQueueCenter.shared.clearAlbums(for: destination) }
         }
     }
 

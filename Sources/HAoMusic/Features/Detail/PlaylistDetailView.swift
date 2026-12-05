@@ -109,6 +109,12 @@ struct PlaylistDetailView: View {
             }
         }
         .detailArtworkBackground(heroCoverURL)
+        // Landscape Cover Flow (Phase 9, N11): the playable songs, in
+        // the order the page shows them.
+        .phoneCoverFlow(title: model.detail?.name ?? String(localized: "歌单"), tracks: playable,
+                        isLoading: model.isLoading, cover: model.detail?.coverImgUrl,
+                        source: .playlist(playlistID),
+                        context: .playlist(id: playlistID, name: model.detail?.name ?? String(localized: "歌单")))
     }
 
     private func loadPlaylist() async {

@@ -60,7 +60,15 @@ public struct IOSMainWindow: View {
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// iPhone held sideways: the portrait chrome gives way to the Cover
+    /// Flow layer (Phase 9, N11). The overlay covers the tab bar and
+    /// mini player, so both are also hidden outright below.
+    private var isPhoneLandscape: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
+    }
 
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
@@ -470,6 +478,24 @@ public struct IOSMainWindow: View {
                         .ignoresSafeArea()
                     }
                 }
+                // Landscape Cover Flow (Phase 9, N11): the current page's
+                // queue as a row of covers, replacing the tab bar and the
+                // portrait chrome while the phone is held sideways.
+                // The push runs on the same 0.38s curve as a page push.
+                .overlay {
+                    if isPhoneLandscape {
+                        PhoneCoverFlow(
+                            selectedTab: selectedTab,
+                            path: binding(for: selectedTab),
+                            selectTab: { selectedTab = $0 },
+                            openDestination: openDestination,
+                            openLibraryDestination: openLibraryDestination
+                        )
+                    }
+                }
+                .animation(Animation.timingCurve(0.32, 0.72, 0, 1,
+                                                 duration: CoverFlowFlip.Timing.slide),
+                           value: isPhoneLandscape)
         }
     }
 
@@ -518,6 +544,10 @@ public struct IOSMainWindow: View {
     private var iOS26TabInterface: some View {
         iOS26TabView
             .tabBarMinimizeBehavior(.onScrollDown)
+            // Landscape Cover Flow owns the bottom edge (Phase 9, N11):
+            // the system tab bar and the mini-player accessory go away
+            // with it — the chrome bar carries its own mini player.
+            .toolbarVisibility(isPhoneLandscape ? .hidden : .visible, for: .tabBar)
             // Apply the accessory through a ViewModifier so the TabView keeps a
             // single identity across the hasCurrentTrack toggle. An if/else here
             // churns the TabView identity, which detaches the accessory's
@@ -525,11 +555,14 @@ public struct IOSMainWindow: View {
             // the screen centre (#57); not applying it when idle keeps the empty
             // accessory platter gone (#35).
             .modifier(MiniPlayerAccessoryModifier(
-                isActive: player.hasCurrentTrack,
+                isActive: player.hasCurrentTrack && !isPhoneLandscape,
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
             .animation(AppAnimation.spring, value: player.hasCurrentTrack)
+            .animation(Animation.timingCurve(0.32, 0.72, 0, 1,
+                                             duration: CoverFlowFlip.Timing.slide),
+                       value: isPhoneLandscape)
     }
 
     @available(iOS 26.0, *)
@@ -593,23 +626,29 @@ public struct IOSMainWindow: View {
             // the gap under the bar, where they read as clipped text
             // (review 2026-12-05). Material, not a scheme-colored wash, so it
             // also works over a wallpaper photo.
-            BottomChromeScrim()
-                .frame(height: Theme.Layout.FloatingChrome.fullChromeClearance + 24)
-                .ignoresSafeArea(edges: .bottom)
-
-            VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
-                if player.hasCurrentTrack {
-                    IOSMiniPlayerBar(presentation: .legacyOverlay)
-                        .nowPlayingTransitionSource(in: nowPlayingTransition)
-                        .padding(.horizontal, Theme.Spacing.control)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                GlassTabBar(items: Self.tabItems, selection: $selectedTab) { tab in
-                    popToRoot(tab)
-                }
+            if !isPhoneLandscape {
+                BottomChromeScrim()
+                    .frame(height: Theme.Layout.FloatingChrome.fullChromeClearance + 24)
+                    .ignoresSafeArea(edges: .bottom)
             }
-            .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+
+            // In landscape the Cover Flow overlay owns the bottom edge
+            // (Phase 9, N11): the floating chrome goes away with it.
+            if !isPhoneLandscape {
+                VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
+                    if player.hasCurrentTrack {
+                        IOSMiniPlayerBar(presentation: .legacyOverlay)
+                            .nowPlayingTransitionSource(in: nowPlayingTransition)
+                            .padding(.horizontal, Theme.Spacing.control)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    GlassTabBar(items: Self.tabItems, selection: $selectedTab) { tab in
+                        popToRoot(tab)
+                    }
+                }
+                .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+            }
         }
         .animation(AppAnimation.spring, value: player.hasCurrentTrack)
     }
@@ -635,6 +674,15 @@ public struct IOSMainWindow: View {
         var destinations = path.wrappedValue
         destinations.appendIfNotCurrent(destination)
         path.wrappedValue = destinations
+    }
+
+    /// A landscape shortcut to a library page (Phase 9, N11): selects
+    /// 我的 first, then appends — one call, so the page never lands on
+    /// the tab the shortcut was tapped from.
+    private func openLibraryDestination(_ destination: Destination) {
+        player.showNowPlaying = false
+        selectedTab = .library
+        libraryPath.appendIfNotCurrent(destination)
     }
 
     /// Platform switching (Phase 4, N7): swaps the top destination

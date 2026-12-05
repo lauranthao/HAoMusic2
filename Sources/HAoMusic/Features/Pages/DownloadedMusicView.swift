@@ -94,6 +94,13 @@ struct DownloadedMusicView: View {
             Button("移除下载", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
         } message: { Text("歌曲仍会保留在歌单中。") }
+        // Landscape Cover Flow (Phase 9, N11): the downloads on this
+        // page. Only the root page publishes: a collection embedded in
+        // an album page leaves that destination to the album's own queue.
+        .phoneCoverFlow(title: pageTitle, tracks: visible,
+                        isLoading: !downloads.isReady && downloads.errorMessage == nil,
+                        cover: visible.first?.album.picUrl,
+                        source: .none, context: nil, enabled: collectionID == nil)
     }
 
     private func selectionHeader(tracks: [Track]) -> some View {

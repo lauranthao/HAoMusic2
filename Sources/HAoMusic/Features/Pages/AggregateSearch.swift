@@ -162,11 +162,17 @@ final class AggregateSearchEngine<Item: Identifiable> where Item.ID == Int {
         guard !providers.isEmpty else { return [] }
         inflight = Set(providers)
 
+        // The child tasks are non-isolated, so they cannot read
+        // `self.fetch` / `self.pageSize` — hoist both into locals first
+        // (same rule as loadCatalog: a TaskGroup child only returns
+        // values, it never touches @MainActor state).
+        let fetch = self.fetch
+        let pageSize = self.pageSize
         await withTaskGroup(of: Event?.self) { group in
             for provider in providers {
                 group.addTask {
                     do {
-                        let page = try await self.fetch(provider, self.pageSize, 0)
+                        let page = try await fetch(provider, pageSize, 0)
                         return .result(provider, .success(page))
                     } catch {
                         return .result(provider, .failure(error))

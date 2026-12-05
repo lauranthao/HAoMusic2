@@ -96,6 +96,12 @@ struct AlbumDetailView: View {
                 }
             }
         }
+        // Landscape Cover Flow (Phase 9, N11): the album's songs, in
+        // the order the page shows them.
+        .phoneCoverFlow(title: album?.name ?? String(localized: "专辑"), tracks: displayedTracks,
+                        isLoading: isLoading, cover: album?.picUrl,
+                        source: .album(albumID),
+                        context: .album(id: albumID, name: album?.name ?? String(localized: "专辑")))
     }
 
     /// Songs shown in the list (and played by 播放): the in-album search

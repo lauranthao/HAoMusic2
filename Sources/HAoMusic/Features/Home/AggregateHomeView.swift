@@ -403,6 +403,11 @@ struct AggregateDailyPage: View {
         #if os(macOS)
         .navigationTitle(provider.dailySongsTitle)
         #endif
+        // Landscape Cover Flow (Phase 9, N11): this platform's daily mix.
+        .phoneCoverFlow(title: provider.dailySongsTitle, tracks: tracks,
+                        isLoading: model.home(for: provider)?.isLoading ?? true,
+                        cover: tracks.first?.album.picUrl,
+                        source: .daily, context: .daily)
     }
 }
 
@@ -455,6 +460,11 @@ struct AggregateSongsPage: View {
         #if os(macOS)
         .navigationTitle(title)
         #endif
+        // Landscape Cover Flow (Phase 9, N11): this shelf's songs.
+        .phoneCoverFlow(title: title, tracks: tracks,
+                        isLoading: model.home(for: provider)?.isLoading ?? true,
+                        cover: tracks.first?.album.picUrl,
+                        source: .none, context: nil)
     }
 }
 
@@ -527,7 +537,7 @@ struct AggregatePlaylistsPage: View {
 
     private func playPlaylist(_ id: Int) {
         Task {
-            let tracks = await MusicProviderContext.scope(provider) {
+            let tracks: (String, [Track])? = await MusicProviderContext.scope(provider) {
                 guard let detail = try? await MusicAPI.playlistDetail(id: id) else { return nil }
                 var tracks = detail.playlist.tracks
                 if tracks.isEmpty, id >= 0 {

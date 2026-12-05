@@ -267,7 +267,7 @@ private struct AggregateCategoryShelf: View {
     /// scope (the base provider never moves).
     private func playPlaylist(_ id: Int, provider: MusicProvider) {
         Task {
-            let result = await MusicProviderContext.scope(provider) {
+            let result: (String, [Track])? = await MusicProviderContext.scope(provider) {
                 guard let detail = try? await MusicAPI.playlistDetail(id: id) else { return nil }
                 var tracks = detail.playlist.tracks
                 if tracks.isEmpty, id >= 0 {
@@ -400,7 +400,7 @@ struct AggregateExploreCategoryPage: View {
     /// scope (the base provider never moves).
     private func playPlaylist(_ id: Int, provider: MusicProvider) {
         Task {
-            let result = await MusicProviderContext.scope(provider) {
+            let result: (String, [Track])? = await MusicProviderContext.scope(provider) {
                 guard let detail = try? await MusicAPI.playlistDetail(id: id) else { return nil }
                 var tracks = detail.playlist.tracks
                 if tracks.isEmpty, id >= 0 {

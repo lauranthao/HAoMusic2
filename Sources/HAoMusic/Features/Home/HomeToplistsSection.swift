@@ -261,5 +261,10 @@ struct TrendingSongsView: View {
         #endif
         // Plain background: cover bleed lives only behind the player and
         // detail headers, never as a full-page tint.
+        // Landscape Cover Flow (Phase 9, N11): the trending list, which
+        // arrives with its destination and never loads more.
+        .phoneCoverFlow(title: String(localized: "近期热播"), tracks: tracks,
+                        isLoading: false, cover: tracks.first?.album.picUrl,
+                        source: .none, context: nil)
     }
 }
