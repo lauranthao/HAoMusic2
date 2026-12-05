@@ -21,6 +21,12 @@ struct RecentsView: View {
     @State private var loadedMode: Mode?
     @State private var isLoading = true
     @State private var loadError: String?
+    /// Confirming the local-history clear (local mode, 最近播放 tab).
+    @State private var confirmsClear = false
+    /// The local recents store the page reads directly in local mode.
+    @ObservedObject private var localHistory = LocalPlaybackHistory.shared
+    /// Which recents source the page shows (local by default).
+    @ObservedObject private var recentsSource = RecentsSource.shared
     /// When the current tab's last network load succeeded. Track changes
     /// do not reorder this list (a local prepend used to move the tapped
     /// song to the head at once — chen 2026-12-02); the network load
@@ -54,8 +60,52 @@ struct RecentsView: View {
 
                     Spacer(minLength: Theme.Spacing.control)
 
+                    // Source toggle, left of the play button (Coda N8):
+                    // this device's records, or the current platform's
+                    // cloud records. QQ has no cloud list, so there is
+                    // nothing to toggle to and it stays hidden.
+                    if mode == .recent, recentsSource.showsToggle(for: account.provider) {
+                        Menu {
+                            Picker("播放记录来源", selection: $recentsSource.kind) {
+                                Text("本地").tag(RecentsSource.Kind.local)
+                                Text(account.provider.name).tag(RecentsSource.Kind.cloud)
+                            }
+                        } label: {
+                            HStack(spacing: Theme.Spacing.small) {
+                                Text(recentsSource.effectiveKind(for: account.provider) == .local
+                                     ? "本地" : account.provider.name)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(Theme.Typography.caption)
+                            }
+                            .font(Theme.Typography.secondary.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityIdentifier("recentsSourceMenu")
+                    }
+
                     DetailPlayButton(disabled: records.isEmpty) {
                         player.play(tracks: records.map(\.song), source: .none, context: .recents)
+                    }
+
+                    // Local records clear from the "…" menu, with a
+                    // confirm alert (cloud records are the platform's
+                    // own, so there is nothing to clear here).
+                    if mode == .recent,
+                       recentsSource.effectiveKind(for: account.provider) == .local,
+                       !records.isEmpty {
+                        Menu {
+                            Button("清空本地播放记录", role: .destructive) { confirmsClear = true }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(Theme.Typography.body.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("recentsClearMenu")
                     }
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
@@ -88,7 +138,7 @@ struct RecentsView: View {
         #if os(macOS)
         .navigationTitle("最近播放")
         #endif
-        .task(id: "\(account.provider.rawValue)-\(mode)") {
+        .task(id: "\(account.provider.rawValue)-\(mode)-\(recentsSource.effectiveKind(for: account.provider))") {
             await load()
         }
         // A play or a cut only refreshes from the network (throttled to
@@ -99,6 +149,20 @@ struct RecentsView: View {
         // horizontal, so nothing jumps vertically there.
         .onReceive(player.$currentTrack) { _ in
             Task { await load() }
+        }
+        // A new local record lands ~0.4s after the song is heard, not
+        // on the track change, so the list also follows the store
+        // directly in local mode.
+        .onReceive(localHistory.$records) { _ in
+            if mode == .recent, recentsSource.effectiveKind(for: account.provider) == .local {
+                applyLocalRecords()
+            }
+        }
+        .alert("清空本地播放记录？", isPresented: $confirmsClear) {
+            Button("清空", role: .destructive) { localHistory.clear() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("各音乐平台账号中的播放记录不受影响")
         }
     }
 
@@ -129,11 +193,27 @@ struct RecentsView: View {
         }
     }
 
+    /// Maps the local store onto the list. The store loads
+    /// synchronously, so there is no loading state here.
+    private func applyLocalRecords() {
+        records = localHistory.records.map { Record(song: $0.song, detail: Self.relativeTime($0.playedAt)) }
+        loadedMode = .recent
+        loadError = nil
+        isLoading = false
+    }
+
     private func load(force: Bool = false) async {
         // Switching tabs shows the skeleton instead of the other tab's rows.
         let requested = mode
         let provider = MusicProviderContext.shared.current
         loadError = nil
+        // Local mode (the default): this device's own records — no
+        // network, no throttle, QQ included (QQ has no server
+        // endpoint, which is why its cloud list is empty).
+        if requested == .recent, recentsSource.effectiveKind(for: provider) == .local {
+            applyLocalRecords()
+            return
+        }
         // Which provider × tab combinations have a read endpoint
         // (MusicServiceCatalog .recentPlays / .playRanking): 最近播放 has
         // no QQ endpoint, and the ranking tabs have no qishui / bodian

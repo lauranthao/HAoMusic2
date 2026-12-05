@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -6,6 +7,60 @@ final class HomeViewModel: ObservableObject {
     static let shared = HomeViewModel()
     /// Qishui charts load through the same model on QishuiHomeView.
     static let qishui = HomeViewModel()
+
+    init() {
+        bindLocalRecents()
+    }
+
+    /// Local 最近播放 drives the home shelf by default (Phase 1):
+    /// the store publishes every record, so the shelf follows it
+    /// without a network round-trip. Cloud mode keeps the old
+    /// network path (`loadRecents`).
+    private var recentsCancellables = Set<AnyCancellable>()
+
+    private func bindLocalRecents() {
+        // The initial emission is the initial fill: the store loads
+        // synchronously, so the shelf has its rows from the start.
+        LocalPlaybackHistory.shared.$records
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyLocalRecents() }
+            }
+            .store(in: &recentsCancellables)
+        // dropFirst: the initial value is not a change, and answering
+        // it would fire a cloud fetch at init.
+        RecentsSource.shared.$kind
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyRecentsSourceChange() }
+            }
+            .store(in: &recentsCancellables)
+    }
+
+    /// Sync the shelf from the local store. Only when the effective
+    /// source is local; in cloud mode the network load owns the shelf.
+    private func applyLocalRecents() {
+        guard RecentsSource.shared.effectiveKind(for: MusicProviderContext.shared.current) == .local else { return }
+        recentPlays = Array(LocalPlaybackHistory.shared.records.prefix(12).map {
+            RecentPlay(song: $0.song, playedAt: $0.playedAt)
+        })
+        recentsLoading = false
+        recentsFailed = false
+        recentsErrorMessage = nil
+    }
+
+    /// The source toggle flipped: local applies at once from the
+    /// store; cloud clears the shelf and fetches the platform's
+    /// records (forced — the user explicitly asked for them).
+    private func applyRecentsSourceChange() {
+        if RecentsSource.shared.effectiveKind(for: MusicProviderContext.shared.current) == .local {
+            applyLocalRecents()
+        } else {
+            recentPlays = []
+            recentsFailed = false
+            recentsErrorMessage = nil
+            Task { await loadRecents(force: true) }
+        }
+    }
 
     enum State {
         case idle, loading, loaded
@@ -56,10 +111,12 @@ final class HomeViewModel: ObservableObject {
     /// 每日推荐 card). QQ calls it 每日 30 首, the others 每日推荐.
     @Published var dailySongs: [Track] = []
 
-    /// 最近播放 for the home shelf. Same rules as
-    /// IOSMainWindow.loadRecents / RecentsView: hidden when signed out
-    /// or on QQ (no recent-plays endpoint); a failed load surfaces the
-    /// retry only when there are no rows on screen.
+    /// 最近播放 for the home shelf. In local mode (the default) the
+    /// rows come from `LocalPlaybackHistory` — shown while signed out
+    /// and on QQ, which has no recent-plays endpoint. In cloud mode
+    /// the old rules apply (hidden when signed out or on QQ, same as
+    /// IOSMainWindow.loadRecents / RecentsView); a failed load
+    /// surfaces the retry only when there are no rows on screen.
     @Published var recentPlays: [RecentPlay] = []
     @Published var recentsLoading = false
     @Published var recentsFailed = false
@@ -241,6 +298,11 @@ final class HomeViewModel: ObservableObject {
             recentsFailed = false
             recentsErrorMessage = nil
             lastRecentsRefresh = nil
+            // Local records survive a platform / account switch —
+            // they are this device's history, not the account's — so
+            // refill the shelf at once instead of leaving it empty
+            // until the next loadRecents call.
+            applyLocalRecents()
             loadedAt = nil
             state = .idle
         } else if !force, case .loaded = state, let loadedAt, Date().timeIntervalSince(loadedAt) < 1800 {
@@ -343,6 +405,8 @@ final class HomeViewModel: ObservableObject {
         recentsFailed = false
         recentsErrorMessage = nil
         lastRecentsRefresh = nil
+        // Same as the reset in load(): local records survive a reload.
+        applyLocalRecents()
         refreshNonce &+= 1
         await load(loggedIn: loggedIn, force: true)
     }
@@ -392,8 +456,12 @@ final class HomeViewModel: ObservableObject {
     /// A track just started playing: put it at the head of the shelf from
     /// local data, no network. Same guards as loadRecents (signed out or
     /// QQ clears the shelf instead of showing a row), so the shelf never
-    /// gains a row the network load would immediately remove.
+    /// gains a row the network load would immediately remove. In local
+    /// mode this is a no-op: the store drives the shelf (a record lands
+    /// ~0.4s after the song is heard), and prepending here would put a
+    /// second, cloud-shaped row on top of it.
     func notePlayed(track: Track) {
+        guard RecentsSource.shared.effectiveKind(for: MusicProviderContext.shared.current) == .cloud else { return }
         guard AccountStore.shared.hasAuthCookie,
               MusicProviderContext.shared.current != .qq else { return }
         recentPlays.removeAll { $0.song.id == track.id }
@@ -413,6 +481,15 @@ final class HomeViewModel: ObservableObject {
     /// throttle never leaves the shelf stale — it only skips the
     /// round-trip. `force` is for the explicit retry row.
     func loadRecents(force: Bool = false) async {
+        // Local mode: the shelf follows the store, no network. The
+        // store subscription already applies every change; this covers
+        // the explicit calls from the view (appear / return to tab /
+        // retry), which otherwise would hit the signed-out guard below
+        // and clear a shelf that has rows.
+        if RecentsSource.shared.effectiveKind(for: MusicProviderContext.shared.current) == .local {
+            applyLocalRecents()
+            return
+        }
         guard AccountStore.shared.hasAuthCookie else {
             recentPlays = []
             recentsFailed = false

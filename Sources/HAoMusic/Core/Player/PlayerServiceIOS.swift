@@ -277,6 +277,12 @@ final class PlayerService: ObservableObject {
     let historyReporter = PlaybackHistoryReporter()
     let kugouReporter = KugouPlaybackReporter()
     let cloudHistoryReporter = CloudHistoryReporter()
+    /// Local 最近播放 (Phase 1): records a track into
+    /// `LocalPlaybackHistory` once it has been audibly playing for
+    /// 0.25 seconds, from the same sampling hook as the reporters
+    /// above — no login, no network, trials excluded like the cloud
+    /// reporter.
+    let localHistoryRecorder = LocalHistoryRecorder()
     var historySession: PlaybackHistoryReporter.Session?
 
     // MARK: - Offline playback (downloads)

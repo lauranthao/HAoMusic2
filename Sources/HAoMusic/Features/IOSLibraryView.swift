@@ -24,6 +24,10 @@ struct IOSLibraryView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var localMusic = LocalMusicStore.shared
     @ObservedObject private var smartPlaylists = SmartPlaylistStore.shared
+    /// The local recents store the shelf reads directly in local mode.
+    @ObservedObject private var localHistory = LocalPlaybackHistory.shared
+    /// Which recents source the shelf shows (local by default).
+    @ObservedObject private var recentsSource = RecentsSource.shared
     @EnvironmentObject private var settings: SettingsManager
     @State private var editingSmartPlaylistDraft: SmartPlaylist?
 
@@ -102,18 +106,18 @@ struct IOSLibraryView: View {
                 quickGrid
                     .padding(.horizontal, Theme.Layout.contentInset)
 
-                if account.hasAuthCookie, MusicProviderContext.shared.current != .qq {
+                if showsRecentsSection {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         // No trailing closure with largeTitle: the action
                         // must be explicit (see the W1 memberwise-init lesson).
                         SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
                             .padding(.horizontal, Theme.Layout.contentInset)
 
-                        if isLoadingRecents {
+                        if displayedRecentsLoading {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, Theme.Spacing.section)
-                        } else if recentPlays.isEmpty {
+                        } else if displayedRecents.isEmpty {
                             ShelfEmptyRow(title: "暂无播放记录")
                         } else {
                             recentShelf
@@ -237,9 +241,17 @@ struct IOSLibraryView: View {
             .padding(.bottom, Theme.Layout.contentInset - 8)
             .scrollOffsetKeeping(keeper: offsetKeeper)
         }
-        .task(id: account.provider.rawValue) {
+        .task(id: "\(account.provider.rawValue)-\(recentsSource.effectiveKind(for: account.provider))") {
             await smartPlaylists.refresh()
             await loadRecents()
+        }
+        .onReceive(localHistory.$records) { _ in
+            // A new local record also refreshes the smart-playlist
+            // "最近播放" rule, so it matches the shelf without waiting
+            // for the next visit to this page.
+            if recentsSource.effectiveKind(for: account.provider) == .local {
+                smartPlaylists.applyRecents(localRecentPlays)
+            }
         }
         // No system title on iOS: the 34pt in-content title above is the
         // page title (same as home — the small nav title plus the big
@@ -436,9 +448,9 @@ struct IOSLibraryView: View {
     private var recentShelf: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: Theme.Spacing.component) {
-                ForEach(Array(recentPlays.enumerated()), id: \.offset) { _, play in
+                ForEach(Array(displayedRecents.enumerated()), id: \.offset) { _, play in
                     Button {
-                        player.play(tracks: recentPlays.map(\.song), source: .none, startAt: play.song, context: .recents)
+                        player.play(tracks: displayedRecents.map(\.song), source: .none, startAt: play.song, context: .recents)
                     } label: {
                         recentCard(track: play.song)
                     }
@@ -469,7 +481,46 @@ struct IOSLibraryView: View {
         .frame(width: 128, alignment: .leading)
     }
 
+    /// Local mode needs no login and no endpoint, so the section shows
+    /// always (signed out and on QQ included); cloud mode keeps the
+    /// old gate.
+    private var showsRecentsSection: Bool {
+        if recentsSource.effectiveKind(for: MusicProviderContext.shared.current) == .local { return true }
+        return account.hasAuthCookie && MusicProviderContext.shared.current != .qq
+    }
+
+    /// The rows the shelf shows: the local store in local mode, the
+    /// cloud fetch in cloud mode.
+    private var displayedRecents: [RecentPlay] {
+        if recentsSource.effectiveKind(for: MusicProviderContext.shared.current) == .local {
+            return Array(localHistory.records.prefix(10).map {
+                RecentPlay(song: $0.song, playedAt: $0.playedAt)
+            })
+        }
+        return recentPlays
+    }
+
+    /// The local store loads synchronously, so local mode never shows
+    /// the spinner.
+    private var displayedRecentsLoading: Bool {
+        recentsSource.effectiveKind(for: MusicProviderContext.shared.current) == .local ? false : isLoadingRecents
+    }
+
+    /// The full local list, for the smart-playlist "最近播放" rule.
+    private var localRecentPlays: [RecentPlay] {
+        localHistory.records.map { RecentPlay(song: $0.song, playedAt: $0.playedAt) }
+    }
+
     private func loadRecents() async {
+        // Local mode: the shelf reads the store directly (see
+        // displayedRecents), so there is nothing to fetch. The only
+        // work here is feeding the smart-playlist "最近播放" rule the
+        // same records the shelf shows.
+        if recentsSource.effectiveKind(for: MusicProviderContext.shared.current) == .local {
+            smartPlaylists.applyRecents(localRecentPlays)
+            isLoadingRecents = false
+            return
+        }
         // Only show the spinner on the first load (no data yet). On every
         // later return to this page, keep the existing shelf on screen
         // while the list refreshes in the background — tearing it down to

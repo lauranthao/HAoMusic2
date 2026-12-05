@@ -40,6 +40,10 @@ struct HomeView: View {
     @Environment(\.presentSettingsSheet) private var presentSettingsSheet
     @StateObject private var model = HomeViewModel.shared
     @StateObject private var discovery = HomeDiscoveryModel.shared
+    /// The recents source the shelf follows (local by default); the
+    /// section gate below reads it, so the shelf appears while signed
+    /// out and on QQ in local mode.
+    @ObservedObject private var recentsSource = RecentsSource.shared
     @State private var showingLogin = false
     /// Scroll position for the root ScrollView (pop-back jump): the
     /// `.scrollPosition` anchor (build 6) did not hold on device, so the
@@ -336,8 +340,7 @@ struct HomeView: View {
     /// still opens the full list.
     private var recentsSection: some View {
         Group {
-            if account.isLoggedIn, account.provider != .qq,
-               model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty {
+            if showsRecentsSection {
                 if model.recentsLoading && model.recentPlays.isEmpty {
                     VStack(alignment: .leading, spacing: Theme.Layout.sectionHeaderSpacing) {
                         SectionHeader(title: "最近播放", action: { openDestination(.recents) }, largeTitle: true)
@@ -361,6 +364,18 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// Local mode needs no login and no endpoint, so the shelf shows
+    /// whenever it has rows (signed out and on QQ included); cloud
+    /// mode keeps the old gate (signed in, not QQ, and loading /
+    /// failed / non-empty).
+    private var showsRecentsSection: Bool {
+        if recentsSource.effectiveKind(for: account.provider) == .local {
+            return model.recentsLoading || !model.recentPlays.isEmpty
+        }
+        return account.isLoggedIn && account.provider != .qq
+            && (model.recentsLoading || model.recentsFailed || !model.recentPlays.isEmpty)
     }
 
     /// Logged-in daily picks on QQ （每日 30 首） / KuGou / Bodian （每日推荐）.

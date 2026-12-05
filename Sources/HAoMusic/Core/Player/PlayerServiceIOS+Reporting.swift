@@ -31,6 +31,10 @@ extension PlayerService {
         // does.)
         if LocalMusicStore.shared.isLocal(track.id) { return }
         if !isTrial { cloudHistoryReporter.begin(track) }
+        // A VIP trial snippet is a preview, not a play — the cloud
+        // reporter skips it the same way, so the two histories agree
+        // on what counts as played.
+        if !isTrial { localHistoryRecorder.begin(track) }
         kugouReporter.begin(track: track, position: livePlaybackTime)
         guard historySession == nil else { return }
         historySession = historyReporter.start(trackID: track.id, sourceID: source.sourceID,
@@ -43,6 +47,7 @@ extension PlayerService {
     /// finished session is nil, so a second finish is a no-op.
     func finishPlaybackReporting(completed: Bool) {
         cloudHistoryReporter.finish()
+        localHistoryRecorder.finish()
         kugouReporter.finish(position: livePlaybackTime, completed: completed)
         guard let session = historySession else { return }
         historySession = nil
@@ -61,6 +66,7 @@ extension PlayerService {
     func samplePlaybackReporting(position: TimeInterval, advancing: Bool) {
         kugouReporter.sample(position: position, advancing: advancing)
         cloudHistoryReporter.sample(position: position, advancing: advancing)
+        localHistoryRecorder.sample(position: position, advancing: advancing)
     }
 }
 #endif
